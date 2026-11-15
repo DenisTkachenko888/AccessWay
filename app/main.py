@@ -1,5 +1,5 @@
 """
-AccessWay FastAPI application — MVP 0.2.
+AccessWay FastAPI application — MVP 0.3.
 
 Request pipeline:
     collector -> Evidence extraction -> scoring -> PlaceReport -> product response
@@ -10,25 +10,66 @@ logic remains in app.engine so it stays deterministic and independently testable
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
 from datetime import datetime, timezone
+from enum import Enum
+from functools import wraps
+from pathlib import Path
 from typing import List
 
+import aiohttp
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-from app.collector import fetch_raw_places, fetch_single_place, geocode_address
+from app.collector import (
+    CATEGORY_TO_OSM, AmbiguousLocation, GeocodingNotConfigured,
+    fetch_raw_places, fetch_single_place, geocode_address, geocode_candidates,
+)
 from app.engine import build_provenance, extract_evidence, score
-from app.models import AddressSearchResponse, PlaceReport
+from app.models import AddressSearchResponse, GeocodedLocation, PlaceReport
 
-API_VERSION = "0.2.0"
+API_VERSION = "0.3.0"
 CITY = os.getenv("ACCESSWAY_CITY", "Moscow")
 DEBUG = os.getenv("ACCESSWAY_DEBUG", "false").lower() == "true"
 
 logging.basicConfig(level=logging.DEBUG if DEBUG else logging.INFO)
 logger = logging.getLogger(__name__)
+
+Category = Enum("Category", {name: name for name in ["all", *CATEGORY_TO_OSM]}, type=str)
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+API_REQUEST_BUDGET_SECONDS = 60  # Leave headroom under the frontend's 65 seconds.
+GEOCODING_DISABLED_MESSAGE = "Поиск по адресу не настроен. Выберите точку на карте или используйте геолокацию."
+
+
+def _overpass_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, asyncio.TimeoutError):
+        return HTTPException(504, "Сервис данных карты не успел ответить. Уменьшите радиус поиска или попробуйте позже.")
+    if isinstance(exc, aiohttp.ClientResponseError) and exc.status == 429:
+        return HTTPException(503, "Сервис данных карты перегружен. Подождите немного перед новым запросом.")
+    return HTTPException(502, "Не удалось загрузить данные OpenStreetMap. Попробуйте ещё раз позже.")
+
+
+def _within_request_budget(endpoint):
+    @wraps(endpoint)
+    async def bounded(*args, **kwargs):
+        try:
+            async with asyncio.timeout(API_REQUEST_BUDGET_SECONDS):
+                return await endpoint(*args, **kwargs)
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(504, "Время ожидания истекло. Уменьшите радиус поиска или попробуйте позже.") from exc
+    return bounded
+
+
+class AreaSearchResponse(BaseModel):
+    results: List[PlaceReport]
+    total: int
+
 
 app = FastAPI(
     title="AccessWay API",
@@ -50,15 +91,42 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# The frontend may be supplied separately; API-only installations still import.
+app.mount("/static", StaticFiles(directory=STATIC_DIR, check_dir=False), name="static")
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    page = STATIC_DIR / "index.html"
+    if not page.is_file():
+        raise HTTPException(status_code=404, detail="Frontend index.html is not installed.")
+    return FileResponse(page)
+
+
+@app.get("/api/v1/config", tags=["system"])
+async def config():
+    return {
+        "tile_url": os.getenv(
+            "ACCESSWAY_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        ),
+        "tile_attribution": os.getenv(
+            "ACCESSWAY_TILE_ATTRIBUTION",
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        ),
+    }
+
 
 def _build_report(raw: dict) -> PlaceReport:
     evidence = extract_evidence(
         tags=raw["tags"],
         osm_last_edit=raw.get("timestamp"),
         source_id=str(raw["id"]),
+        collected_at=raw.get("collected_at"),
     )
     scoring = score(evidence, category=raw.get("category", "unknown"))
     provenance = build_provenance(evidence, osm_last_edit=raw.get("timestamp"))
+    if raw.get("collected_at"):
+        provenance.collected_at = raw["collected_at"]
 
     return PlaceReport(
         name=raw["name"],
@@ -114,19 +182,52 @@ async def _search_reports(
     lon: float,
     radius_m: int,
     category: str,
-    limit: int,
+    limit: int | None = None,
 ) -> List[PlaceReport]:
     try:
         raw_places = await fetch_raw_places(lat, lon, radius_m, category)
     except Exception as exc:
-        logger.exception("Overpass fetch failed")
-        raise HTTPException(
-            status_code=502,
-            detail="Не удалось загрузить данные о местах. Попробуйте ещё раз чуть позже.",
-        ) from exc
+        logger.warning("Overpass fetch failed error=%s", type(exc).__name__)
+        raise _overpass_error(exc) from exc
 
     reports = [_build_report(raw) for raw in raw_places]
     return _rank_reports(reports, lat, lon)[:limit]
+
+
+def _validate_location_query(query: str) -> str:
+    query = query.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Введите хотя бы два символа, кроме пробелов.")
+    return query
+
+
+@app.get("/api/v1/search/locations", response_model=List[GeocodedLocation], tags=["search"])
+@_within_request_budget
+async def search_locations(
+    query: str = Query(..., min_length=2, description="Address or place name"),
+):
+    """Offer candidates; the caller selects coordinates for the area search."""
+    query = _validate_location_query(query)
+    try:
+        return await geocode_candidates(query)
+    except GeocodingNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=GEOCODING_DISABLED_MESSAGE) from exc
+    except Exception as exc:
+        logger.warning("Nominatim candidate search failed error=%s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Поиск адреса временно недоступен. Используйте геолокацию или попробуйте позже.") from exc
+
+
+@app.get("/api/v1/search/area", response_model=AreaSearchResponse, tags=["search"])
+@_within_request_budget
+async def search_area(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    radius_m: int = Query(700, ge=50, le=3000),
+    category: Category = Query(Category.all, description="Supported place category, or all"),
+):
+    """Return every fetched supported POI, including unknown accessibility."""
+    reports = await _search_reports(lat, lon, radius_m, category.value)
+    return AreaSearchResponse(results=reports, total=len(reports))
 
 
 @app.get("/api/v1/health", tags=["system"])
@@ -140,15 +241,16 @@ async def health():
 
 
 @app.get("/api/v1/search/nearby", response_model=List[PlaceReport], tags=["search"])
+@_within_request_budget
 async def search_nearby(
     lat: float = Query(..., description="Latitude", ge=-90, le=90),
     lon: float = Query(..., description="Longitude", ge=-180, le=180),
     radius_m: int = Query(500, description="Search radius in metres", ge=50, le=3000),
-    category: str = Query("pharmacy", description="Place category"),
+    category: Category = Query(Category.pharmacy, description="Place category"),
     limit: int = Query(20, description="Maximum results", ge=1, le=50),
 ):
     """Find nearby places and return explainable accessibility reports."""
-    return await _search_reports(lat, lon, radius_m, category, limit)
+    return await _search_reports(lat, lon, radius_m, category.value, limit)
 
 
 @app.get(
@@ -156,17 +258,26 @@ async def search_nearby(
     response_model=AddressSearchResponse,
     tags=["search"],
 )
+@_within_request_budget
 async def search_by_address(
     query: str = Query(..., min_length=2, description="Address or place name"),
     radius_m: int = Query(700, description="Search radius in metres", ge=50, le=3000),
-    category: str = Query("pharmacy", description="Place category"),
+    category: Category = Query(Category.pharmacy, description="Place category"),
     limit: int = Query(20, ge=1, le=50),
 ):
     """Geocode an address/place name and search for accessible POIs around it."""
+    normalized_query = _validate_location_query(query)
     try:
-        location = await geocode_address(query)
+        location = await geocode_address(normalized_query)
+    except GeocodingNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=GEOCODING_DISABLED_MESSAGE) from exc
+    except AmbiguousLocation as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Найдено несколько мест. Выберите нужное из списка.", "candidates": exc.candidates},
+        ) from exc
     except Exception as exc:
-        logger.exception("Nominatim geocoding failed")
+        logger.warning("Nominatim geocoding failed error=%s", type(exc).__name__)
         raise HTTPException(
             status_code=502,
             detail="Поиск адреса временно недоступен. Попробуйте позже или используйте геолокацию.",
@@ -179,7 +290,7 @@ async def search_by_address(
         location["lat"],
         location["lon"],
         radius_m,
-        category,
+        category.value,
         limit,
     )
 
@@ -191,35 +302,41 @@ async def search_by_address(
 
 
 @app.get("/api/v1/places/osm/{osm_type}/{osm_id}", response_model=PlaceReport, tags=["places"])
+@_within_request_budget
 async def get_place_by_osm_id(osm_type: str, osm_id: int):
     if osm_type not in ("node", "way", "relation"):
-        raise HTTPException(status_code=400, detail="osm_type must be node, way, or relation")
+        raise HTTPException(status_code=400, detail="Тип объекта должен быть node, way или relation.")
+    if osm_id <= 0:
+        raise HTTPException(status_code=400, detail="Идентификатор объекта должен быть положительным числом.")
 
     try:
         raw = await fetch_single_place(osm_type, osm_id)
     except Exception as exc:
-        logger.exception("Overpass single-element fetch failed")
-        raise HTTPException(status_code=502, detail="Не удалось загрузить данные OpenStreetMap.") from exc
+        logger.warning("Overpass single-element fetch failed error=%s", type(exc).__name__)
+        raise _overpass_error(exc) from exc
 
     if raw is None:
-        raise HTTPException(status_code=404, detail=f"OSM {osm_type}/{osm_id} not found.")
+        raise HTTPException(status_code=404, detail=f"Объект OSM {osm_type}/{osm_id} не найден.")
 
     return _build_report(raw)
 
 
 @app.get("/api/v1/places/osm/{osm_type}/{osm_id}/evidence", tags=["debug"])
+@_within_request_budget
 async def get_place_evidence(osm_type: str, osm_id: int):
     if osm_type not in ("node", "way", "relation"):
-        raise HTTPException(status_code=400, detail="osm_type must be node, way, or relation")
+        raise HTTPException(status_code=400, detail="Тип объекта должен быть node, way или relation.")
+    if osm_id <= 0:
+        raise HTTPException(status_code=400, detail="Идентификатор объекта должен быть положительным числом.")
 
     try:
         raw = await fetch_single_place(osm_type, osm_id)
     except Exception as exc:
-        logger.exception("Overpass evidence fetch failed")
-        raise HTTPException(status_code=502, detail="Не удалось загрузить данные OpenStreetMap.") from exc
+        logger.warning("Overpass evidence fetch failed error=%s", type(exc).__name__)
+        raise _overpass_error(exc) from exc
 
     if raw is None:
-        raise HTTPException(status_code=404, detail=f"OSM {osm_type}/{osm_id} not found.")
+        raise HTTPException(status_code=404, detail=f"Объект OSM {osm_type}/{osm_id} не найден.")
 
     evidence = extract_evidence(
         tags=raw["tags"],

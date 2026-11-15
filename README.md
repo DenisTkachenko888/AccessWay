@@ -1,5 +1,9 @@
 # AccessWay
 
+Актуальный веб-интерфейс 0.3 находится в `app/static` и открывается по `/`.
+Инструкции запуска, настройки провайдеров и ограничения: [RUNNING.md](RUNNING.md).
+Описание MVP 0.2 ниже сохранено как контекст предыдущей версии.
+
 AccessWay is a mobile-first accessibility intelligence service for urban places.
 
 Instead of treating accessibility as one unreliable `wheelchair=yes/no` flag, AccessWay collects evidence, keeps track of uncertainty and freshness, and returns an explainable assessment:

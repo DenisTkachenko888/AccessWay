@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#155e55">
+  <title>AccessWay — места и доступность</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script defer src="/static/app.js"></script>
+</head>
+
+<body>
+  <a class="skip" href="#results-title">К результатам поиска</a>
+  <header><a class="brand" href="/">Access<span>Way</span><small>МЕСТА И ДОСТУПНОСТЬ</small></a><span
+      class="version">Открытые данные · 0.3</span></header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">БОЛЬШЕ ИНФОРМАЦИИ ПЕРЕД ПОЕЗДКОЙ</p>
+      <h1>Найдите место.<br>Узнайте, что вас ждёт.</h1>
+      <p>Вход, ступени, пандус и другие детали для пользователей<br class="desktop"> механических и электрических
+        колясок.</p>
+    </section>
+    <section class="search-panel" aria-label="Поиск мест">
+      <form id="search-form">
+        <fieldset class="modes">
+          <legend>Как искать</legend><label><input type="radio" name="mode" value="address" checked> По
+            адресу</label><label><input type="radio" name="mode" value="place"> По названию места</label><label><input
+              type="radio" name="mode" value="geo"> Рядом со мной</label>
+        </fieldset>
+        <div class="search-row">
+          <div id="query-field" class="query-field"><label for="query">Адрес с городом</label><input id="query"
+              name="query" type="search" placeholder="Например, Москва, Тверская, 8" minlength="2" maxlength="200"
+              required autocomplete="off"></div>
+          <div id="filters" class="filters">
+            <div><label for="category">Что ищем</label><select id="category">
+                <option value="all">Все категории</option>
+                <option value="pharmacy">Аптеки</option>
+                <option value="cafe">Кафе</option>
+                <option value="restaurant">Рестораны</option>
+                <option value="supermarket">Супермаркеты</option>
+                <option value="hospital">Больницы</option>
+                <option value="clinic">Клиники</option>
+                <option value="museum">Музеи</option>
+                <option value="mall">Торговые центры и рынки</option>
+                <option value="park">Парки</option>
+                <option value="library">Библиотеки</option>
+                <option value="metro_station">Станции</option>
+                <option value="bank">Банки</option>
+                <option value="post_office">Почта</option>
+                <option value="government">Госучреждения</option>
+              </select></div>
+            <div><label for="radius">Радиус</label><select id="radius">
+                <option value="300">300 м</option>
+                <option value="700" selected>700 м</option>
+                <option value="1500">1,5 км</option>
+                <option value="3000">3 км</option>
+              </select></div>
+          </div>
+          <button id="submit" class="primary" type="submit">Найти места</button><button id="cancel" type="button"
+            hidden>Отменить</button>
+        </div>
+        <p id="search-hint" class="hint">Выберите подходящий адрес из результатов. Затем покажем места рядом.</p>
+      </form>
+      <p class="privacy">Поиск передаётся геосервису; координаты — сервису OpenStreetMap. Геолокация запрашивается
+        только по кнопке. Не вводите конфиденциальные данные.</p>
+      <p id="status" role="status" aria-live="polite">Начните с адреса, названия или вашей геопозиции.</p>
+      <div id="candidates" hidden>
+        <h2 id="candidates-title" tabindex="-1">Выберите подходящий результат</h2>
+        <p>Название может встречаться в разных городах. Проверьте адрес.</p>
+        <ol id="candidate-list"></ol>
+      </div>
+    </section>
+    <div class="workspace">
+      <section class="results-panel" aria-labelledby="results-title">
+        <div class="section-heading">
+          <h2 id="results-title" tabindex="-1">Места</h2><span id="result-count">0</span>
+        </div>
+        <p id="result-context" class="hint">Результаты появятся после поиска.</p>
+        <div id="results">
+          <p class="empty">Здесь будут места и сведения об их доступности — в том числе объекты, о которых пока мало
+            данных.</p>
+        </div>
+      </section>
+      <section class="map-panel" aria-label="Карта результатов">
+        <div id="map" aria-label="Интерактивная карта. Все места также доступны в списке."></div>
+        <p id="map-error" role="status" hidden></p>
+        <div class="legend"><span>○ Недостаточно данных</span><span>△ Есть ограничения или риски</span><span>× Вероятно
+            недоступно</span><span>◇ Вероятно доступно</span></div>
+        <p class="hint">Метка — положение объекта в OSM, а не точный доступный вход. Радиус не означает доступный
+          маршрут.</p>
+      </section>
+    </div>
+    <section id="detail" class="detail" aria-labelledby="detail-title" hidden></section>
+    <aside class="notice"><strong>Доступность — больше, чем отметка на карте.</strong>
+      <p>Данные OSM могут быть неполными и устаревшими. Даже положительная оценка не подтверждает доступность для вашей
+        коляски. Уточните ширину входа, уклон пандуса, размер лифта и возможность самостоятельного посещения.</p>
+    </aside>
+  </main>
+  <footer><span>AccessWay · Помогаем оценить поездку</span><a href="https://www.openstreetmap.org/copyright"
+      target="_blank" rel="noopener">Данные © OpenStreetMap contributors · ODbL</a><a
+      href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Исправить карту</a></footer>
+</body>
+
+</html>
