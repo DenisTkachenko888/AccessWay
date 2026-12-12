@@ -11,6 +11,7 @@ logic remains in app.engine so it stays deterministic and independently testable
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
@@ -28,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.collector import (
-    CATEGORY_TO_OSM, AmbiguousLocation, GeocodingNotConfigured,
+    CATEGORY_TO_OSM, AmbiguousLocation, GeocodingNotConfigured, _category_from_tags,
     fetch_raw_places, fetch_single_place, geocode_address, geocode_candidates,
 )
 from app.engine import build_provenance, extract_evidence, score
@@ -122,6 +123,26 @@ async def config():
             '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         ),
     }
+
+
+@app.get("/demo", include_in_schema=False)
+def demo_page():
+    return FileResponse(STATIC_DIR / "demo.html")
+
+
+@app.get("/api/v1/demo", tags=["demo"])
+def demo_reports():
+    snapshot = json.loads(Path(__file__).with_name("demo_pokrovka.json").read_text(encoding="utf-8"))
+    extracted = datetime.fromisoformat(snapshot["extracted_at"])
+    results = []
+    for row in snapshot["objects"]:
+        tags = row["tags"]
+        results.append(_build_report({
+            **row, "category": _category_from_tags(tags), "name": tags.get("name:ru") or tags["name"],
+            "timestamp": datetime.fromisoformat(row["timestamp"]) if row.get("timestamp") else None,
+            "collected_at": extracted,
+        }))
+    return {"snapshot_at": snapshot["snapshot_at"], "results": results}
 
 
 def _build_report(raw: dict) -> PlaceReport:

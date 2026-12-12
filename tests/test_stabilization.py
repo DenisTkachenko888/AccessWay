@@ -99,3 +99,37 @@ def test_mapped_stairs_require_review_even_without_step_count(extra, tag):
     assert claim.interpreted_value == "yes"
     if tag == "entrance:step_count":
         assert claim.scope == "entrance" and claim.normalized_value == 3
+
+
+@pytest.mark.parametrize("tags,scoped", [
+    ({"step_count": "0"}, False), ({"entrance": "main"}, False),
+    ({"entrance": "no", "step_count": "0"}, False),
+    ({"entrance": "main", "step_count": "0"}, True),
+    ({"entrance:step_count": "0"}, True),
+    ({"entrance:step_count": "0", "step_count": "3"}, False),
+    ({"entrance:step_count": "0", "step_count": "?"}, False),
+    ({"highway": "steps", "entrance:step_count": "0"}, False),
+])
+def test_zero_steps_only_describes_a_scoped_uncontested_entrance(tags, scoped):
+    items = extract_evidence(tags)
+    result = score(items, category="museum", user_needs={"step_free_required": True})
+    assert ("entrance_step_free" not in result.unknowns) == scoped
+    assert result.verdict != "likely_accessible"
+    assert result.evidence_count == len(tags)
+    assert result == score(list(reversed(items)), category="museum", user_needs={"step_free_required": True})
+    if scoped:
+        assert result.confidence == "low"
+        assert any("конкретного входа" in risk for risk in result.risks)
+
+
+@pytest.mark.parametrize("category", ["museum", "cafe", "hospital", "bank", "metro_station"])
+def test_missing_indoor_access_details_remain_visible(category):
+    result = score(extract_evidence({"wheelchair": "yes"}), category=category)
+    assert {"entrance_step_free", "entrance_ramp", "elevator_present"} <= set(result.unknowns)
+    assert result.confidence == "low" and result.decision_advice == "verify_first"
+
+
+def test_lift_unknown_depends_on_floor_context():
+    for level, relevant in [("0", False), ("1", True), ("0;1", True)]:
+        result = score(extract_evidence({"level": level}), category="cafe")
+        assert ("elevator_present" in result.unknowns) == relevant

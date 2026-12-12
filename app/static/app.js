@@ -1,5 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const demoMode = document.body?.dataset.mode === 'demo';
+const confidenceLabels = {high:'высокая',medium:'средняя',low:'низкая',none:'отсутствует'};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const verdicts = {unknown:'○ Недостаточно данных',risky:'△ Есть риски',partially_accessible:'△ Частично доступно',unlikely_accessible:'× Вероятно недоступно',likely_accessible:'◇ Вероятно доступно'};
 const facts = {wheelchair_access:'Доступ на коляске',entrance_step_free:'Вход без ступеней',entrance_ramp:'Пандус для коляски',ramp_present:'Пандус',door_width:'Ширина двери',access_description:'Описание доступа',floor_level:'Уровень',kerb_type:'Бордюр',step_count:'Ступени',stairs_present:'Лестница',accessible_toilet:'Доступный туалет',surface_type:'Покрытие',door_automatic:'Автоматическая дверь',elevator_present:'Лифт',parking_accessible:'Доступная парковка',barrier_present:'Препятствия'};
@@ -60,7 +62,7 @@ function renderReports(items, context, origin=null) {
   $('results').innerHTML=items.length ? '' : '<p class="empty">В источнике не найдено мест по этим условиям. Попробуйте другую категорию, радиус или адрес. Это не означает, что мест нет.</p>';
   items.forEach((report,index) => {
     const button=document.createElement('button'); button.className='result'; button.type='button'; button.setAttribute('aria-pressed','false');
-    button.innerHTML=`<strong>${index+1}. ${esc(report.name)}</strong><small>${esc(categories[report.category]||report.category)}</small>${badge(report)}`;
+    button.innerHTML=`<strong>${index+1}. ${esc(report.name)}</strong><small>${esc(categories[report.category]||report.category)}</small>${badge(report)}<small>Поддержка оценки данными: ${esc(confidenceLabels[report.scoring.confidence]||'не указана')}</small>`;
     button.addEventListener('click',()=>selectReport(index)); $('results').append(button);
     if(map) {
       const marker=L.marker([report.lat,report.lon],{icon:pin(report,index,false),title:`${index+1}. ${report.name}: ${verdicts[report.scoring.verdict]}`,alt:`Открыть ${report.name}`,keyboard:true}).addTo(layer);
@@ -73,11 +75,12 @@ function renderReports(items, context, origin=null) {
     if(items.length) map.fitBounds(L.latLngBounds(items.map(p=>[p.lat,p.lon])),{padding:[35,35],maxZoom:16});
     else if(origin) map.fitBounds(circle.getBounds());
   }
-  status(items.length ? `Найдено мест: ${items.length}. Выберите место в списке или на карте.` : 'Поиск завершён. Мест по этим условиям не найдено.');
+  status(items.length ? `Найдено мест: ${items.length}. Выберите место в списке.` : 'Поиск завершён. Мест по этим условиям не найдено.');
   $('results-title').focus({preventScroll:true});
 }
 function pin(report,index,active) { return L.divIcon({className:`pin ${report.scoring.verdict}${active?' selected':''}`,html:`<span>${index+1}</span>`,iconSize:[32,32],iconAnchor:[16,16]}); }
 function evidenceLabel(item) {
+  if (item.fact_key === 'step_count' && item.scope === 'entrance') return 'Количество ступеней у указанного входа';
   if (item.source_tag === 'entrance') return 'Тип входа';
   if (item.source_tag === 'capacity:disabled') return 'Выделенные парковочные места';
   return facts[item.fact_key] || item.fact_key;
@@ -91,12 +94,12 @@ function selectReport(index) {
   const list = values => `<ul>${values.map(value=>`<li>${esc(value)}</li>`).join('')}</ul>`;
   const present=p.evidence.filter(e=>e.present);
   $('detail').innerHTML=`<div class="detail-header"><div><p class="eyebrow">КАРТОЧКА МЕСТА · ${esc(categories[p.category]||p.category)}</p><h2 id="detail-title" tabindex="-1">${esc(p.name)}</h2>${badge(p)}</div><button type="button" id="close-detail" aria-label="Закрыть карточку">Закрыть</button></div>
-    <p>${esc(advice[s.decision_advice]||advice.verify_first)}</p><p class="hint">Поддержка оценки данными: ${esc({high:'высокая',medium:'средняя',low:'низкая',none:'отсутствует'}[s.confidence])}. Это не проверка доступности на месте.</p>
+    <p>${esc(advice[s.decision_advice]||advice.verify_first)}</p><p class="hint">Поддержка оценки данными: ${esc(confidenceLabels[s.confidence])}. Это не проверка доступности на месте.</p>
     <div class="detail-columns"><div><h3>Что указано в источнике</h3>${present.length?list(present.map(e=>`${evidenceLabel(e)}: ${e.raw_value} (запись OSM, не подтверждена обследованием)`)):'<p>Сведений о доступности нет.</p>'}<div class="risk-box"><h3>Препятствия и риски</h3>${s.risks.length?list(s.risks.map(translateRisk)):'<p>В данных не выявлены явные риски. Это не подтверждает отсутствие препятствий.</p>'}</div></div>
     <div><h3>Что остаётся неизвестным</h3>${s.unknowns.length?list(s.unknowns.map(key=>facts[key]||key)):'<p>Проверьте, подходят ли указанные условия лично вам.</p>'}<h3>Для вашей коляски</h3><p>Сравните свободную ширину двери с габаритами вашей коляски. Уклон пандуса, размеры и грузоподъёмность лифта требуют уточнения. Уточните эти параметры и необходимость помощи — особенно для электрической коляски.</p></div></div>
     <details><summary>Исходные сведения OSM (${present.length})</summary><ul class="evidence">${present.map(e=>`<li><strong>${esc(evidenceLabel(e))}</strong>: ${esc(e.raw_value)}<br>${esc(e.source_detail)}<br>Интерпретация: ${esc({yes:'да',no:'нет',limited:'ограничено',unknown:'не определена'}[e.interpreted_value])}. Сведения не подтверждены обследованием.</li>`).join('')}</ul></details>
     <p><a href="${source}" target="_blank" rel="noopener">Источник: объект OpenStreetMap ↗</a> · <a href="${source}/history" target="_blank" rel="noopener">История правок ↗</a></p>
-    <p class="hint">Последняя правка объекта: ${esc(p.provenance.osm_last_edit ? new Date(p.provenance.osm_last_edit).toLocaleDateString('ru-RU') : 'неизвестна')}. Дата правки не является датой проверки доступности.<br>Сведения получены: ${esc(new Date(p.provenance.collected_at).toLocaleString('ru-RU'))}. Координаты: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}.</p>`;
+    <p class="hint">Последняя правка объекта: ${esc(p.provenance.osm_last_edit ? new Date(p.provenance.osm_last_edit).toLocaleDateString('ru-RU') : 'неизвестна')}. Дата правки не является датой проверки доступности.<br>${demoMode?'Извлечено из локального снимка':'Сведения получены'}: ${esc(new Date(p.provenance.collected_at).toLocaleString('ru-RU'))}. Координаты: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}.</p>`;
   $('detail').hidden=false; $('close-detail').onclick=closeDetail;
   if(p._saved_at) $('detail').insertAdjacentHTML('afterbegin',`<p class="risk-box">Сохранённая копия от ${esc(new Date(p._saved_at).toLocaleString('ru-RU'))}. Обновление не удалось; это не актуальная проверка.</p>`);
   $('detail-title').focus({preventScroll:true}); $('detail').scrollIntoView({block:'start'});
@@ -171,6 +174,20 @@ function geolocate() {
     navigator.geolocation.getCurrentPosition(p=>resolve({lat:p.coords.latitude,lon:p.coords.longitude,display_name:`Ваше местоположение (точность около ${Math.round(p.coords.accuracy)} м)`}),e=>reject(new Error(({1:'Доступ к геолокации запрещён. Разрешите его в браузере или введите адрес.',2:'Не удалось определить местоположение. Введите адрес.',3:'Время определения местоположения истекло. Повторите или введите адрес.'})[e.code]||'Геолокация недоступна.')),{timeout:12000,maximumAge:60000,enableHighAccuracy:false});
   });
 }
+async function loadDemo() {
+  try {
+    const data = await request('/api/v1/demo');
+    $('snapshot-date').textContent = 'Дата снимка OSM: ' + new Date(data.snapshot_at).toLocaleDateString('ru-RU',{timeZone:'UTC'});
+    renderReports(data.results, 'Выборка в радиусе 650 м от кампуса.');
+  } catch {
+    status('Не удалось открыть сохранённую подборку. Проверьте локальный сервер и обновите страницу.', true);
+  }
+}
+
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('detail').hidden)closeDetail();});
+if (demoMode) {
+  loadDemo();
+} else {
 $('search-form').addEventListener('submit',event=>{
   event.preventDefault(); if(working)return; const searchMode=mode();$('candidates').hidden=true;
   run(async(signal,token)=>{
@@ -193,7 +210,6 @@ document.querySelectorAll('[name=mode]').forEach(input=>input.addEventListener('
   cancel(); status('Параметры изменены. Нажмите «Найти места», чтобы обновить результаты.');
 }));
 $('cancel').onclick=()=>{cancel();status('Поиск отменён.');};
-document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('detail').hidden)closeDetail();});
 (async()=>{
   try {
     if(!window.L)throw new Error('Библиотека карты не загрузилась. Список и карточки доступны; проверьте соединение и обновите страницу.');
@@ -204,3 +220,4 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('detail'
     if(reports.length)renderReports(reports,$('result-context').textContent);
   } catch(error) {$('map-error').hidden=false;$('map-error').textContent=error.message;}
 })();
+}

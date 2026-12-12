@@ -69,3 +69,29 @@ test('typed source labels and physical risks are preserved in Russian',()=>{
   assert.equal(vm.runInContext("evidenceLabel({source_tag:'entrance',fact_key:'entrance_step_free'})",context),'Тип входа');
   assert.equal(vm.runInContext("translateRisk('Уточните ширину свободного проёма.')",context),'Уточните ширину свободного проёма.');
 });
+
+test('offline demo loads only local reports and opens a low-confidence card from the list',async()=>{
+  const {get}=setup();
+  get('results').append=button=>get('results').children.push(button);
+  get('detail').scrollIntoView=()=>{};
+  const report={osm_type:'node',osm_id:1,category:'cafe',name:'Тест',lat:55,lon:37,evidence:[],
+    scoring:{verdict:'likely_accessible',confidence:'low',decision_advice:'verify_first',risks:[],unknowns:[]},
+    provenance:{collected_at:'2026-08-01T10:00:00Z'}};
+  const calls=[];
+  setup({document:{body:{dataset:{mode:'demo'}},getElementById:get,addEventListener(){},
+    createElement:()=>({setAttribute(){},addEventListener(type,callback){this[type]=callback;}})},
+    fetch:async path=>{
+      calls.push(path);
+      assert.equal(path,'/api/v1/demo');
+      return {ok:true,json:async()=>({snapshot_at:'2026-07-21T20:21:50Z',results:[report]})};
+    }});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(get('snapshot-date').textContent,/21\.07\.2026/);
+  const button=get('results').children[0];
+  assert.match(button.innerHTML,/Вероятно доступно/);
+  assert.match(button.innerHTML,/Поддержка оценки данными: низкая/);
+  button.click();
+  assert.equal(get('detail').hidden,false);
+  assert.match(get('detail').innerHTML,/Извлечено из локального снимка/);
+  assert.deepEqual(calls,['/api/v1/demo']);
+});

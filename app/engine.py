@@ -174,6 +174,10 @@ def extract_evidence(
         freshness_days = delta.days if delta.total_seconds() >= 0 else None
 
     evidence_list: List[Evidence] = []
+    entrance_type = tags.get("entrance", "").strip().lower()
+    mapped_entrance = entrance_type in {
+        "yes", "main", "secondary", "service", "exit", "emergency", "home", "shop", "staircase",
+    }
 
     for fact_key, tag_keys in _OSM_TAG_MAP.items():
         matches = [key for key in tag_keys if key in tags]
@@ -194,7 +198,9 @@ def extract_evidence(
                 source_detail=(f"OSM tag {key}={raw}" if key else
                                f"Tag not found (checked: {', '.join(tag_keys)})"),
                 raw_value=raw, normalized_value=value,
-                scope="entrance" if key == "entrance:step_count" else _SCOPES.get(fact_key, "mapped_element"),
+                scope=("entrance" if fact_key == "step_count" and entrance_type != "no"
+                       and (key == "entrance:step_count" or mapped_entrance)
+                       else _SCOPES.get(fact_key, "mapped_element")),
                 unit="m" if fact_key == "door_width" and value is not None else None,
                 interpreted_value=interpreted, present=raw is not None,
                 confidence="low" if descriptive else _signal_confidence(interpreted),
@@ -281,12 +287,26 @@ def score(
     known = [e for e in present if e.interpreted_value != "unknown"
              or (e.normalized_value is not None and e.confidence != "none")]
     documented = {e.fact_key for e in known}
-    relevant = {"wheelchair_access", "step_count", "door_width"}
+    # Use the count once, and only for the reported entrance. An unspecified
+    # count, conflicting counts or a mapped staircase cannot establish this.
+    counts = [e for e in grouped.get("step_count", []) if e.present]
+    entrance_counts = {e.interpreted_value for e in counts if e.scope == "entrance"}
+    step_values = values.get("entrance_step_free", set())
+    scoped_count = (len(entrance_counts) == 1 and "unknown" not in entrance_counts
+                    and all(e.interpreted_value != "unknown" for e in counts)
+                    and "step_count" not in conflicts and "yes" not in values.get("stairs_present", set()))
+    if scoped_count:
+        step_values = step_values | ({"yes"} if entrance_counts == {"no"} else {"no"})
+        documented.add("entrance_step_free")
+
+    relevant = {"wheelchair_access", "step_count", "door_width", "entrance_step_free", "entrance_ramp"}
     if category == "park":
         relevant = {"wheelchair_access", "surface_type", "kerb_type"}
     elif category in {"cafe", "restaurant", "hospital", "museum", "mall", "library"}:
         relevant.add("accessible_toilet")
-    if category == "metro_station":
+    floors = {e.normalized_value for e in present if e.fact_key == "floor_level"}
+    if (category == "metro_station" or user_needs.get("level_change_required")
+            or (category != "park" and floors != {"0"})):
         relevant.add("elevator_present")
     physical_risks = []
 
@@ -306,8 +326,7 @@ def score(
     if any(e.normalized_value in {"raised", "rolled", "sand", "mud", "deep_gravel", "cobblestone"}
            for e in present if e.fact_key in {"kerb_type", "surface_type"}):
         physical_risks.append("Уточните, можно ли объехать указанный бордюр или участок покрытия.")
-    upper_floor = any(e.normalized_value not in {None, "0"}
-                      for e in present if e.fact_key == "floor_level")
+    upper_floor = bool(floors - {None, "0"})
     if upper_floor or user_needs.get("level_change_required"):
         if values.get("elevator_present") != {"yes"}:
             physical_risks.append("Уточните доступ между уровнями. Пригодный лифт или альтернативный вход не подтверждены.")
@@ -315,15 +334,18 @@ def score(
         e.fact_key for e in evidence if (not e.present or e not in known)
         and (category == "unknown" or e.present or e.fact_key in relevant)
     } | ({"entrance_step_free"} if entrance_scope_uncertain else set()))
-    if user_needs.get("step_free_required") and not values.get("entrance_step_free"):
+    if scoped_count and not entrance_scope_uncertain and len(step_values) == 1:
+        unknown_keys = [key for key in unknown_keys if key != "entrance_step_free"]
+    if user_needs.get("step_free_required") and not step_values:
         unknown_keys = sorted(set(unknown_keys) | {"entrance_step_free"})
 
     def finish(verdict: str, risks: List[str]) -> ScoringOutput:
         """Apply one confidence/advice policy to every verdict branch."""
         risks = list(risks) + physical_risks + conflict_risks
+        if scoped_count and entrance_counts == {"no"}:
+            risks.append("Ноль ступеней указан для конкретного входа. Уточните, открыт ли он посетителям и подходит ли ширина прохода.")
         requires_steps = user_needs.get("step_free_required", False)
         confidence = "none" if not known else "low"
-        step_values = values.get("entrance_step_free", set())
         if requires_steps and (step_values != {"yes"} or entrance_scope_uncertain):
             risks.append("Step-free entrance is not confirmed. Verify before visiting.")
         if ("yes" in values.get("step_count", set())
@@ -382,10 +404,9 @@ def score(
         ])
 
     wc = by_key.get("wheelchair_access")
-    step_free = by_key.get("entrance_step_free")
     step_count_ev = by_key.get("step_count")
     has_barrier = (
-        (step_free is not None and step_free.interpreted_value == "no")
+        "no" in step_values
         or (step_count_ev is not None and step_count_ev.interpreted_value == "yes")
         or values.get("barrier_present") == {"yes"}
     )
@@ -394,7 +415,7 @@ def score(
         return finish(verdict="unlikely_accessible", risks=[])
     if wc and wc.interpreted_value == "yes":
         if physical_risks or (user_needs.get("step_free_required")
-                              and values.get("entrance_step_free") != {"yes"}):
+                              and step_values != {"yes"}):
             return finish(verdict="risky", risks=[])
         if has_barrier:
             return finish(verdict="risky", risks=[
@@ -402,7 +423,7 @@ def score(
                 "Steps may concern a different entrance; verify access before visiting."
             ])
         risks = []
-        if not (step_free and step_free.interpreted_value == "yes"):
+        if step_values != {"yes"}:
             risks.append("Entrance details are not confirmed.")
         return finish(verdict="likely_accessible", risks=risks)
     if wc and wc.interpreted_value == "limited":

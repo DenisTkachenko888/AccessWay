@@ -1,0 +1,203 @@
+{
+  "source": "central-fed-district-latest.osm.pbf",
+  "snapshot_at": "2026-07-21T20:21:50Z",
+  "extracted_at": "2026-12-12T13:13:58.995498+00:00",
+  "center": [
+    55.7541,
+    37.64925
+  ],
+  "radius_m": 650,
+  "objects": [
+    {
+      "id": 7437460032,
+      "osm_type": "node",
+      "lat": 55.7540809,
+      "lon": 37.649733,
+      "tags": {
+        "amenity": "cafe",
+        "contact:website": "https://jeffreys.ru/",
+        "diet:vegetarian": "no",
+        "level": "-1",
+        "name": "Jeffreys coffeeshop",
+        "opening_hours": "Mo-Sa 08:30-21:00;Su 11:00-19:00",
+        "operator": "Концепт Кофи",
+        "wheelchair": "yes"
+      },
+      "version": 32,
+      "timestamp": "2023-09-17T22:55:32+00:00"
+    },
+    {
+      "id": 5056154806,
+      "osm_type": "node",
+      "lat": 55.7547934,
+      "lon": 37.6510301,
+      "tags": {
+        "addr:housenumber": "9",
+        "addr:street": "Дурасовский переулок",
+        "amenity": "library",
+        "contact:email": "kurakina_na@cbscao.ru",
+        "contact:phone": "+7 495 9179678",
+        "contact:website": "https://cbscao.ru/about-cbscao/biblioteki/item/biblioteka-18-imeni-v-a-zhukovskogo-otdel-obmenno-repozitarnogo-khraneniya-i-vnestatsionarnogo-differentsirovannogo-obsluzhivaniya-2",
+        "description": "Отдел обменно-репозитарного хранения и внестационарного дифференцированного обслуживания",
+        "library:capacity": "31176",
+        "name": "Библиотека №18 имени В.А. Жуковского",
+        "opening_hours": "Mo-Fr 14:00-18:00 open \"обслуживание пользователей\"; Tu[-1] closed \"санитарный день\"; Sa-Su,PH closed",
+        "opening_hours:librarys": "Mo-Fr 12:00-14:00 open \"обслуживание библиотек\"; Tu[-1] closed \"санитарный день\"; Sa-Su,PH closed",
+        "ref": "18",
+        "wheelchair": "no"
+      },
+      "version": 26,
+      "timestamp": "2023-09-17T22:47:20+00:00"
+    },
+    {
+      "id": 9198111276,
+      "osm_type": "node",
+      "lat": 55.7583291,
+      "lon": 37.6472712,
+      "tags": {
+        "addr:housenumber": "20/1",
+        "addr:street": "улица Покровка",
+        "amenity": "restaurant",
+        "check_date": "2026-01-07",
+        "level": "0",
+        "name": "Meteorite",
+        "wheelchair": "limited"
+      },
+      "version": 3,
+      "timestamp": "2026-01-07T13:50:35+00:00"
+    },
+    {
+      "id": 6326667421,
+      "osm_type": "node",
+      "lat": 55.7545173,
+      "lon": 37.6500808,
+      "tags": {
+        "amenity": "restaurant",
+        "check_date:opening_hours": "2021-02-10",
+        "name": "Эрмитаж",
+        "opening_hours": "11:00-23:00",
+        "outdoor_seating": "no"
+      },
+      "version": 2,
+      "timestamp": "2021-02-10T19:04:36+00:00"
+    },
+    {
+      "id": 8368127759,
+      "osm_type": "node",
+      "lat": 55.7540267,
+      "lon": 37.6501693,
+      "tags": {
+        "addr:housenumber": "11",
+        "addr:street": "Покровский бульвар",
+        "amenity": "cafe",
+        "cuisine": "coffee_shop",
+        "diet:vegetarian": "no",
+        "internet_access": "wlan",
+        "internet_access:fee": "no",
+        "name": "Pear-6",
+        "opening_hours": "Mo-Sa 08:00-23:00; Su 10:00-18:00",
+        "opening_hours:covid19": "Mo-Sa 08:00-22:00; Su 10:00-18:00",
+        "outdoor_seating": "no",
+        "payment:android_pay": "yes",
+        "payment:apple_pay": "yes",
+        "payment:cash": "yes",
+        "payment:credit_cards": "yes",
+        "payment:debit_cards": "yes",
+        "payment:mastercard": "yes",
+        "payment:mir": "yes",
+        "payment:visa": "yes",
+        "phone": "+7 916 7373388",
+        "takeaway": "yes",
+        "wheelchair": "yes"
+      },
+      "version": 29,
+      "timestamp": "2023-09-17T22:55:32+00:00"
+    },
+    {
+      "id": 11927657133,
+      "osm_type": "node",
+      "lat": 55.754872,
+      "lon": 37.6490562,
+      "tags": {
+        "amenity": "cafe",
+        "contact:phone": "+7 915 3005005",
+        "contact:website": "https://pirrog.ru/",
+        "cuisine": "pie",
+        "name": "Pir&Rog",
+        "opening_hours": "Mo-Su 10:00-22:00"
+      },
+      "version": 1,
+      "timestamp": "2024-05-23T07:06:04+00:00"
+    },
+    {
+      "id": 5443944670,
+      "osm_type": "node",
+      "lat": 55.7550312,
+      "lon": 37.6488027,
+      "tags": {
+        "contact:website": "http://pp.alania.gov.ru/",
+        "name": "Постоянное представительство Республики Северная Осетия-Алания при Президенте РФ",
+        "office": "government"
+      },
+      "version": 2,
+      "timestamp": "2024-05-23T07:06:04+00:00"
+    },
+    {
+      "id": 7794969088,
+      "osm_type": "node",
+      "lat": 55.7550789,
+      "lon": 37.6477896,
+      "tags": {
+        "amenity": "cafe",
+        "check_date": "2025-11-23",
+        "name": "Corner Coffee",
+        "opening_hours": "Mo-Fr 08:00-21:00; Sa-Su 09:00-21:00"
+      },
+      "version": 30,
+      "timestamp": "2025-11-23T15:02:04+00:00"
+    },
+    {
+      "id": 6318602749,
+      "osm_type": "node",
+      "lat": 55.7544018,
+      "lon": 37.6514799,
+      "tags": {
+        "addr:housenumber": "11",
+        "addr:street": "Дурасовский переулок",
+        "amenity": "police",
+        "contact:facebook": "https://www.facebook.com/50mvd",
+        "contact:instagram": "https://www.instagram.com/50mvd",
+        "contact:ok": "https://ok.ru/mvd50",
+        "contact:phone": "+7 495 6098474;+7 495 9163870",
+        "contact:twitter": "https://twitter.com/50mvd",
+        "contact:vk": "https://vk.com/50mvd",
+        "contact:website": "https://50.мвд.рф",
+        "contact:youtube": "https://www.youtube.com/c/mvd50",
+        "image": "https://static.mvd.ru/upload/site52/ZRFHp3gkRJ.png",
+        "name": "Приёмная ГУ МВД по МО",
+        "office": "government",
+        "official_name": "Приёмная главного управления министерства внутренних дел Российской Федерации по Московской Области",
+        "opening_hours": "Mo-Th 10:00-17:00; We 10:00-20:00; Fr 10:00-16:00; Sa[1] 10:00-13:00; 13:00-14:00 off; PH off",
+        "phone": "+7 495 6098474;+7 495 9163870",
+        "short_name": "Приёмная ГУ МВД РФ по МО",
+        "website": "https://50.мвд.рф",
+        "wikidata": "Q4139164",
+        "wikipedia": "ru:Главное управление МВД России по Московской области"
+      },
+      "version": 3,
+      "timestamp": "2021-02-06T15:49:49+00:00"
+    },
+    {
+      "id": 3029844639,
+      "osm_type": "node",
+      "lat": 55.753637,
+      "lon": 37.647068,
+      "tags": {
+        "amenity": "bank",
+        "name": "СМП-банк"
+      },
+      "version": 35,
+      "timestamp": "2023-09-17T22:47:20+00:00"
+    }
+  ]
+}

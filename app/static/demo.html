@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Демонстрация на Покровском бульваре — AccessWay</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body data-mode="demo">
+  <header><a class="brand" href="/">Access<span>Way</span></a><a href="/">Перейти к поиску</a></header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">ДЕМОНСТРАЦИЯ НА СОХРАНЁННЫХ ДАННЫХ OSM</p>
+      <h1>Рядом с Покровским бульваром, 11</h1>
+      <p>Москва. Условия посещения могли измениться с даты снимка. Уточните их перед поездкой.</p>
+      <p id="snapshot-date"></p>
+    </section>
+    <p id="status" role="status">Загружаем локальную подборку…</p>
+    <div class="workspace">
+      <section class="results-panel" aria-labelledby="results-title">
+        <div class="section-heading"><h2 id="results-title" tabindex="-1">Места</h2><span id="result-count"></span></div>
+        <p id="result-context" class="hint"></p><div id="results"></div>
+      </section>
+      <section id="detail" class="detail" aria-labelledby="detail-title" hidden></section>
+    </div>
+  </main>
+  <footer><a href="https://www.openstreetmap.org/copyright">Данные © участники OpenStreetMap · ODbL</a></footer>
+</body>
+</html>

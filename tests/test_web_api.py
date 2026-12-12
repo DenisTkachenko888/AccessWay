@@ -45,6 +45,27 @@ def location(osm_id=1, **extra):
             "osm_id": osm_id, "display_name": f"Location {osm_id}", **extra}
 
 
+@pytest.mark.asyncio
+async def test_local_demo_uses_snapshot_and_normal_scoring(upstream):
+    snapshot = json.loads(main.Path(main.__file__).with_name("demo_pokrovka.json").read_text("utf-8"))
+    status, page = await get("/demo")
+    assert status == 200 and 'data-mode="demo"' in page and "leaflet" not in page.lower()
+    status, data = await get("/api/v1/demo")
+    assert status == 200 and data["snapshot_at"] == snapshot["snapshot_at"]
+    assert 5 <= len(data["results"]) == len(snapshot["objects"]) <= 15
+    for obj, report in zip(snapshot["objects"], data["results"], strict=True):
+        source_id = f"{obj['osm_type']}/{obj['id']}"
+        assert (report["osm_type"], report["osm_id"]) == (obj["osm_type"], obj["id"])
+        assert main._distance_m(*snapshot["center"], report["lat"], report["lon"]) <= 650
+        assert datetime.fromisoformat(report["provenance"]["osm_last_edit"]) == datetime.fromisoformat(obj["timestamp"])
+        collected = datetime.fromisoformat(snapshot["extracted_at"])
+        assert datetime.fromisoformat(report["provenance"]["collected_at"]) == collected
+        items = main.extract_evidence(obj["tags"], datetime.fromisoformat(obj["timestamp"]), source_id, collected)
+        assert report["scoring"] == main.score(items, category=report["category"]).model_dump()
+    assert (await get("/api/v1/demo"))[1] == data
+    assert upstream.calls == []
+
+
 def element(osm_id=1, osm_type="node", tags=None):
     return {
         "id": osm_id, "type": osm_type,
