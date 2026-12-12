@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const verdicts = {unknown:'○ Недостаточно данных',risky:'△ Есть риски',partially_accessible:'△ Частично доступно',unlikely_accessible:'× Вероятно недоступно',likely_accessible:'◇ Вероятно доступно'};
-const facts = {wheelchair_access:'Доступ на коляске',entrance_step_free:'Вход без ступеней',entrance_ramp:'Пандус',kerb_type:'Бордюр',step_count:'Ступени',accessible_toilet:'Доступный туалет',surface_type:'Покрытие',door_automatic:'Автоматическая дверь',elevator_present:'Лифт',parking_accessible:'Доступная парковка',barrier_present:'Препятствия'};
+const facts = {wheelchair_access:'Доступ на коляске',entrance_step_free:'Вход без ступеней',entrance_ramp:'Пандус для коляски',ramp_present:'Пандус',door_width:'Ширина двери',access_description:'Описание доступа',floor_level:'Уровень',kerb_type:'Бордюр',step_count:'Ступени',stairs_present:'Лестница',accessible_toilet:'Доступный туалет',surface_type:'Покрытие',door_automatic:'Автоматическая дверь',elevator_present:'Лифт',parking_accessible:'Доступная парковка',barrier_present:'Препятствия'};
 const categories = {pharmacy:'Аптека',cafe:'Кафе',restaurant:'Ресторан',supermarket:'Супермаркет',hospital:'Больница',clinic:'Клиника',museum:'Музей',mall:'Торговый центр / рынок',park:'Парк',library:'Библиотека',metro_station:'Станция',bank:'Банк',post_office:'Почта',government:'Госучреждение',unknown:'Категория не указана'};
 const advice = {good_option:'Можно рассмотреть этот вариант, предварительно уточнив важные для вас условия.',verify_first:'Перед поездкой уточните условия у организации.',choose_alternative:'Рассмотрите альтернативу: в источнике есть сведения об ограничениях.',do_not_rely:'Недостаточно данных, чтобы полагаться на оценку.'};
 let map, layer, circle, reports = [], markers = [], selected = -1, controller, generation = 0;
@@ -77,6 +77,11 @@ function renderReports(items, context, origin=null) {
   $('results-title').focus({preventScroll:true});
 }
 function pin(report,index,active) { return L.divIcon({className:`pin ${report.scoring.verdict}${active?' selected':''}`,html:`<span>${index+1}</span>`,iconSize:[32,32],iconAnchor:[16,16]}); }
+function evidenceLabel(item) {
+  if (item.source_tag === 'entrance') return 'Тип входа';
+  if (item.source_tag === 'capacity:disabled') return 'Выделенные парковочные места';
+  return facts[item.fact_key] || item.fact_key;
+}
 function selectReport(index) {
   selected=index;
   [...$('results').children].forEach((el,i)=>el.setAttribute('aria-pressed',String(i===index)));
@@ -87,9 +92,9 @@ function selectReport(index) {
   const present=p.evidence.filter(e=>e.present);
   $('detail').innerHTML=`<div class="detail-header"><div><p class="eyebrow">КАРТОЧКА МЕСТА · ${esc(categories[p.category]||p.category)}</p><h2 id="detail-title" tabindex="-1">${esc(p.name)}</h2>${badge(p)}</div><button type="button" id="close-detail" aria-label="Закрыть карточку">Закрыть</button></div>
     <p>${esc(advice[s.decision_advice]||advice.verify_first)}</p><p class="hint">Поддержка оценки данными: ${esc({high:'высокая',medium:'средняя',low:'низкая',none:'отсутствует'}[s.confidence])}. Это не проверка доступности на месте.</p>
-    <div class="detail-columns"><div><h3>Что указано в источнике</h3>${present.length?list(present.map(e=>`${facts[e.fact_key]||e.fact_key}: ${e.raw_value} (запись OSM, не подтверждена обследованием)`)):'<p>Сведений о доступности нет.</p>'}<div class="risk-box"><h3>Препятствия и риски</h3>${s.risks.length?list(s.risks.map(translateRisk)):'<p>В данных не выявлены явные риски. Это не подтверждает отсутствие препятствий.</p>'}</div></div>
-    <div><h3>Что остаётся неизвестным</h3>${s.unknowns.length?list(s.unknowns.map(key=>facts[key]||key)):'<p>Проверьте, подходят ли указанные условия лично вам.</p>'}<h3>Для вашей коляски</h3><p>Ширина дверей, уклон и нагрузка пандуса, размеры и грузоподъёмность лифта здесь не оцениваются. Уточните эти параметры и необходимость помощи — особенно для электрической коляски.</p></div></div>
-    <details><summary>Исходные сведения OSM (${present.length})</summary><ul class="evidence">${present.map(e=>`<li><strong>${esc(facts[e.fact_key]||e.fact_key)}</strong>: ${esc(e.raw_value)}<br>${esc(e.source_detail)}<br>Интерпретация: ${esc({yes:'да',no:'нет',limited:'ограничено',unknown:'не определена'}[e.interpreted_value])}. Сведения не подтверждены обследованием.</li>`).join('')}</ul></details>
+    <div class="detail-columns"><div><h3>Что указано в источнике</h3>${present.length?list(present.map(e=>`${evidenceLabel(e)}: ${e.raw_value} (запись OSM, не подтверждена обследованием)`)):'<p>Сведений о доступности нет.</p>'}<div class="risk-box"><h3>Препятствия и риски</h3>${s.risks.length?list(s.risks.map(translateRisk)):'<p>В данных не выявлены явные риски. Это не подтверждает отсутствие препятствий.</p>'}</div></div>
+    <div><h3>Что остаётся неизвестным</h3>${s.unknowns.length?list(s.unknowns.map(key=>facts[key]||key)):'<p>Проверьте, подходят ли указанные условия лично вам.</p>'}<h3>Для вашей коляски</h3><p>Сравните свободную ширину двери с габаритами вашей коляски. Уклон пандуса, размеры и грузоподъёмность лифта требуют уточнения. Уточните эти параметры и необходимость помощи — особенно для электрической коляски.</p></div></div>
+    <details><summary>Исходные сведения OSM (${present.length})</summary><ul class="evidence">${present.map(e=>`<li><strong>${esc(evidenceLabel(e))}</strong>: ${esc(e.raw_value)}<br>${esc(e.source_detail)}<br>Интерпретация: ${esc({yes:'да',no:'нет',limited:'ограничено',unknown:'не определена'}[e.interpreted_value])}. Сведения не подтверждены обследованием.</li>`).join('')}</ul></details>
     <p><a href="${source}" target="_blank" rel="noopener">Источник: объект OpenStreetMap ↗</a> · <a href="${source}/history" target="_blank" rel="noopener">История правок ↗</a></p>
     <p class="hint">Последняя правка объекта: ${esc(p.provenance.osm_last_edit ? new Date(p.provenance.osm_last_edit).toLocaleDateString('ru-RU') : 'неизвестна')}. Дата правки не является датой проверки доступности.<br>Сведения получены: ${esc(new Date(p.provenance.collected_at).toLocaleString('ru-RU'))}. Координаты: ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}.</p>`;
   $('detail').hidden=false; $('close-detail').onclick=closeDetail;
@@ -112,6 +117,7 @@ function translateRisk(text) {
     ['Source reports are insufficient','Сведений источника недостаточно для общей оценки доступности на коляске.'],
   ];
   if(text.startsWith('Differing source reports for ')) return `Источники расходятся: ${facts[text.split(' for ')[1].split(';')[0]]||'характеристика доступности'}. Применимость сведений необходимо уточнить.`;
+  if (/[А-Яа-яЁё]/.test(text)) return text;
   return translations.find(([prefix])=>text.startsWith(prefix))?.[1] || 'Данных недостаточно для надёжного вывода. Уточните условия посещения и исходные сведения ниже.';
 }
 function showLocatedPlace(item) {

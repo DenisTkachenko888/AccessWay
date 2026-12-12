@@ -20,6 +20,8 @@ OSM tag reference used here:
 
 from __future__ import annotations
 
+import math
+import re
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -29,32 +31,35 @@ from app.models import DataProvenance, Evidence, Reason, ScoringOutput
 # ---------------------------------------------------------------------------
 # OSM tag definitions
 # Each entry maps a fact_key to one or more OSM tag keys that carry it.
-# Order within each list = priority (first match wins).
+# Keep all matching source tags, including both languages of a description.
 # ---------------------------------------------------------------------------
 
-_POSITIVE_VALUES = {"yes", "true", "1", "designated"}
-_NEGATIVE_VALUES = {"no", "false", "0"}
-_LIMITED_VALUES = {"limited"}
-
-# Canonical OSM tags per fact.
-# Source: https://wiki.openstreetmap.org/wiki/Key:wheelchair etc.
 _OSM_TAG_MAP: Dict[str, List[str]] = {
     "wheelchair_access": ["wheelchair"],
-    # entrance=level means step-free. step_count=0 also implies it.
-    # Note: "entrance:step_free" is NOT a standard OSM tag.
-    "entrance_step_free": ["step_count", "entrance"],
-    # ramp:wheelchair=yes is the specific tag; ramp=yes alone is ambiguous
-    "entrance_ramp": ["ramp:wheelchair", "ramp"],
+    "entrance_step_free": ["entrance"],
+    "entrance_ramp": ["ramp:wheelchair"],
+    "ramp_present": ["ramp"],
     "kerb_type": ["kerb"],
-    "step_count": ["step_count"],
+    "step_count": ["step_count", "entrance:step_count"],
+    "stairs_present": ["highway"],
     "accessible_toilet": ["toilets:wheelchair"],
-    # surface affects usability but isn't a binary accessibility signal
     "surface_type": ["surface"],
     "door_automatic": ["automatic_door"],
+    "door_width": ["door:width"],
+    "access_description": ["wheelchair:description:ru", "wheelchair:description"],
     "elevator_present": ["elevator", "lift"],
+    "floor_level": ["level"],
     "parking_accessible": ["capacity:disabled"],
     "barrier_present": ["barrier"],
 }
+_SCOPES = {
+    "door_width": "door", "door_automatic": "door", "entrance_step_free": "entrance",
+    "accessible_toilet": "toilet", "parking_accessible": "parking",
+    "entrance_ramp": "ramp", "ramp_present": "ramp", "elevator_present": "elevator",
+    "kerb_type": "kerb", "surface_type": "surface", "barrier_present": "barrier",
+}
+_BARRIERS = {"gate", "bollard", "lift_gate", "chain", "cycle_barrier", "stile",
+             "turnstile", "kissing_gate", "block", "wall", "fence", "toll_booth"}
 
 # Display-only age bands, not thresholds for confidence or verification.
 _FRESHNESS_THRESHOLDS = [
@@ -79,38 +84,50 @@ def _classify_freshness(days: Optional[int]) -> str:
     return "very_stale"
 
 
+def parse_count(raw: str):
+    value = raw.strip()
+    return int(value) if re.fullmatch(r"[0-9]{1,9}", value) else None
+
+
+def _normalize(fact: str, raw: str):
+    value = raw.strip().lower()
+    if fact in {"step_count", "parking_accessible"}:
+        count = parse_count(raw)
+        if count is not None:
+            return count
+    if fact == "door_width":
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(m|cm|mm|ft|in)?", value)
+        if match:
+            metres = float(match[1]) * {None: 1, "m": 1, "cm": .01, "mm": .001,
+                                         "ft": .3048, "in": .0254}[match[2]]
+            if math.isfinite(metres) and metres > 0:
+                return metres
+        return None
+    if fact == "access_description":
+        return raw.strip() or None
+    if fact == "step_count" or value in {"", "unknown", "fixme"}:
+        return None
+    return value
+
+
 def _interpret_osm_value(fact_key: str, raw: Optional[str], tag_key: Optional[str] = None) -> str:
-    """Normalize a raw OSM tag value to yes/no/limited/unknown."""
     if raw is None:
         return "unknown"
-    raw = raw.strip().lower()
-
-    if fact_key in {"entrance_step_free", "step_count"}:
-        if tag_key == "step_count":
-            # Keep the count in raw_value; the existing binary contract describes
-            # presence of steps, not accessibility. Reject non-integer counts.
-            if not raw or any(char not in "0123456789" for char in raw):
-                return "unknown"
-            has_steps = any(char != "0" for char in raw)
-            if fact_key == "step_count":
-                return "yes" if has_steps else "no"
-            return "no" if has_steps else "yes"
-        if tag_key == "entrance":
-            # Retain the existing explicit level interpretation. Other entrance
-            # types (including yes/no) say nothing about the number of steps.
-            return "yes" if raw == "level" else "unknown"
+    value = _normalize(fact_key, raw)
+    if fact_key in {"step_count", "parking_accessible"} and isinstance(value, int):
+        return "yes" if value else "no"
+    if fact_key in {"entrance_step_free", "surface_type", "kerb_type", "door_width",
+                    "access_description", "floor_level", "step_count"}:
         return "unknown"
-
-    if fact_key == "barrier_present":
-        # Barrier presence is not a positive accessibility signal.
-        return raw if raw in {"yes", "no"} else "unknown"
-
-    if raw in _POSITIVE_VALUES:
+    if fact_key == "barrier_present" and value in _BARRIERS:
         return "yes"
-    if raw in _NEGATIVE_VALUES:
-        return "no"
-    if raw in _LIMITED_VALUES:
-        return "limited"
+    if fact_key == "stairs_present" and tag_key == "highway" and value == "steps":
+        return "yes"
+    if fact_key == "elevator_present" and tag_key == "highway" and value == "elevator":
+        return "yes"
+    if value in {"yes", "no"} or (fact_key in {"wheelchair_access", "accessible_toilet"}
+                                  and value == "limited"):
+        return value
     return "unknown"
 
 
@@ -139,8 +156,6 @@ def extract_evidence(
     Extract Evidence from raw OSM tags.
 
     Returns Evidence for every checked fact_key, including absent tags.
-    Explicit entrance reports may add a second item for entrance_step_free;
-    they must not be discarded in favour of an unscoped step count.
     Absent tags produce Evidence with present=False and confidence='none'.
     Absence is data, not nothing.
 
@@ -161,49 +176,30 @@ def extract_evidence(
     evidence_list: List[Evidence] = []
 
     for fact_key, tag_keys in _OSM_TAG_MAP.items():
-        raw_value: Optional[str] = None
-        matched_tag: Optional[str] = None
-
-        # Try each candidate tag key in priority order
-        for tag_key in tag_keys:
-            if tag_key in tags:
-                raw_value = tags[tag_key]
-                matched_tag = tag_key
-                break
-
-        present = raw_value is not None
-        interpreted = _interpret_osm_value(fact_key, raw_value, matched_tag) if present else "unknown"
-        confidence = _signal_confidence(interpreted) if present else "none"
-
-        source_detail = (
-            f"OSM tag {matched_tag}={raw_value}"
-            if present
-            else f"Tag not found (checked: {', '.join(tag_keys)})"
-        )
-
-        evidence_list.append(Evidence(
-            fact_key=fact_key,
-            source_type="osm",
-            source_id=source_id,
-            source_detail=source_detail,
-            raw_value=raw_value,
-            interpreted_value=interpreted,
-            present=present,
-            confidence=confidence,
-            collected_at=now,
-            observed_at=osm_last_edit,
-            freshness_days=freshness_days,
-        ))
-        # Preserve an explicit entrance claim alongside the count. The count
-        # may describe another entrance; priority must not erase this report.
-        if (fact_key == "entrance_step_free" and matched_tag == "step_count"
-                and tags.get("entrance", "").strip().lower() == "level"):
-            evidence_list.append(evidence_list[-1].model_copy(update={
-                "raw_value": tags["entrance"],
-                "source_detail": f"OSM tag entrance={tags['entrance']}",
-                "interpreted_value": "yes",
-                "confidence": _signal_confidence("yes"),
-            }))
+        matches = [key for key in tag_keys if key in tags]
+        if fact_key == "stairs_present" and tags.get("highway") != "steps":
+            matches = []
+        if fact_key == "elevator_present" and tags.get("highway") == "elevator":
+            matches.append("highway")
+        if fact_key == "door_width" and "door" in tags and "width" in tags:
+            matches.append("width")
+        for key in matches or [None]:
+            raw = tags[key] if key else None
+            value = _normalize(fact_key, raw) if raw is not None else None
+            interpreted = _interpret_osm_value(fact_key, raw, key)
+            descriptive = fact_key in {"kerb_type", "surface_type", "floor_level",
+                                       "door_width", "access_description"} and value is not None
+            evidence_list.append(Evidence(
+                fact_key=fact_key, source_type="osm", source_id=source_id, source_tag=key,
+                source_detail=(f"OSM tag {key}={raw}" if key else
+                               f"Tag not found (checked: {', '.join(tag_keys)})"),
+                raw_value=raw, normalized_value=value,
+                scope="entrance" if key == "entrance:step_count" else _SCOPES.get(fact_key, "mapped_element"),
+                unit="m" if fact_key == "door_width" and value is not None else None,
+                interpreted_value=interpreted, present=raw is not None,
+                confidence="low" if descriptive else _signal_confidence(interpreted),
+                collected_at=now, observed_at=osm_last_edit, freshness_days=freshness_days,
+            ))
 
     return evidence_list
 
@@ -264,7 +260,12 @@ def score(
               if e.present and e.interpreted_value != "unknown"}
         for key, items in grouped.items()
     }
-    conflicts = sorted(key for key, choices in values.items() if len(choices) > 1)
+    conflicts = {key for key, choices in values.items() if len(choices) > 1}
+    for key in ("door_width", "step_count", "kerb_type", "surface_type", "parking_accessible"):
+        measurements = {e.normalized_value for e in grouped.get(key, [])
+                        if e.present and e.normalized_value is not None}
+        if len(measurements) > 1:
+            conflicts.add(key)
     # Coexisting reports may describe different entrances. This is uncertain
     # applicability, not proof of logical contradiction or no usable entrance.
     entrance_scope_uncertain = bool(
@@ -277,16 +278,49 @@ def score(
         for key, items in grouped.items() if len(values[key]) == 1
     }
     present = [e for e in evidence if e.present]
-    known = [e for e in present if e.interpreted_value != "unknown"]
+    known = [e for e in present if e.interpreted_value != "unknown"
+             or (e.normalized_value is not None and e.confidence != "none")]
+    documented = {e.fact_key for e in known}
+    relevant = {"wheelchair_access", "step_count", "door_width"}
+    if category == "park":
+        relevant = {"wheelchair_access", "surface_type", "kerb_type"}
+    elif category in {"cafe", "restaurant", "hospital", "museum", "mall", "library"}:
+        relevant.add("accessible_toilet")
+    if category == "metro_station":
+        relevant.add("elevator_present")
+    physical_risks = []
+
+    def tagged(key):
+        return any(e.present for e in grouped.get(key, []))
+
+    if values.get("stairs_present") == {"yes"}:
+        physical_risks.append("На этом объекте отмечена лестница. Уточните другой вход или способ подъёма.")
+    if tagged("door_width"):
+        physical_risks.append("Уточните ширину свободного проёма и сравните с шириной вашей коляски. Указанная дверь может ограничивать проезд.")
+    if tagged("access_description"):
+        physical_risks.append("Прочитайте исходное описание доступа в карточке. В нём могут быть указаны ступени, другой вход или необходимость помощи.")
+    if values.get("ramp_present") == {"yes"} and values.get("entrance_ramp") != {"yes"}:
+        physical_risks.append("Указан пандус. Его пригодность для коляски требует уточнения.")
+    if values.get("entrance_ramp") == {"no"}:
+        physical_risks.append("Источник не отмечает пандус как пригодный для коляски.")
+    if any(e.normalized_value in {"raised", "rolled", "sand", "mud", "deep_gravel", "cobblestone"}
+           for e in present if e.fact_key in {"kerb_type", "surface_type"}):
+        physical_risks.append("Уточните, можно ли объехать указанный бордюр или участок покрытия.")
+    upper_floor = any(e.normalized_value not in {None, "0"}
+                      for e in present if e.fact_key == "floor_level")
+    if upper_floor or user_needs.get("level_change_required"):
+        if values.get("elevator_present") != {"yes"}:
+            physical_risks.append("Уточните доступ между уровнями. Пригодный лифт или альтернативный вход не подтверждены.")
     unknown_keys = sorted(set(conflicts) | {
-        e.fact_key for e in evidence if not e.present or e.interpreted_value == "unknown"
+        e.fact_key for e in evidence if (not e.present or e not in known)
+        and (category == "unknown" or e.present or e.fact_key in relevant)
     } | ({"entrance_step_free"} if entrance_scope_uncertain else set()))
     if user_needs.get("step_free_required") and not values.get("entrance_step_free"):
         unknown_keys = sorted(set(unknown_keys) | {"entrance_step_free"})
 
     def finish(verdict: str, risks: List[str]) -> ScoringOutput:
         """Apply one confidence/advice policy to every verdict branch."""
-        risks = list(risks)
+        risks = list(risks) + physical_risks + conflict_risks
         requires_steps = user_needs.get("step_free_required", False)
         confidence = "none" if not known else "low"
         step_values = values.get("entrance_step_free", set())
@@ -304,12 +338,14 @@ def score(
         if any(e.source_type == "osm" for e in known):
             risks.append("An OSM edit date is not confirmation of an accessibility inspection.")
         advice = "verify_first"
+        if verdict == "unlikely_accessible":
+            advice = "choose_alternative"
         if confidence == "none":
             advice = "do_not_rely"
         # Statements are explicitly attributed to the source, including both
         # sides of a conflict. No source is silently labelled as verified.
         claims = sorted({(e.fact_key, e.source_type, e.source_id or "",
-                          e.source_detail, e.raw_value or "", e.interpreted_value)
+                          e.source_detail, e.raw_value or "", e.interpreted_value if e.interpreted_value != "unknown" else str(e.normalized_value))
                          for e in known})
         reasons = [Reason(
             text=f"Source {source} ({source_id or detail}) reports {key}={value}"
@@ -319,22 +355,25 @@ def score(
         return ScoringOutput(verdict=verdict, confidence=confidence, decision_advice=advice,
                       reasons=reasons, risks=sorted(set(risks)),
                       unknowns=unknown_keys,
+                      data_completeness=len((documented - set(unknown_keys)) & relevant) / len(relevant),
                       evidence_count=len({(e.fact_key, e.source_type, e.source_id,
                                            e.source_detail, e.raw_value, e.interpreted_value)
                                           for e in present}))
 
-    if conflicts or entrance_scope_uncertain:
-        conflict_risks = [
-            f"Differing source reports for {key}; their applicability is unresolved. Verify before visiting."
-            for key in conflicts if key not in {"entrance_step_free", "step_count"}
-        ]
-        if entrance_scope_uncertain or set(conflicts) & {"entrance_step_free", "step_count"}:
-            conflict_risks.append(
-                "Entrance and step reports may concern different entrances. "
-                "Their relationship is unknown; verify which entrance is usable. "
-                "This is a potential risk, not a confirmed contradiction."
-            )
-        return finish(verdict="risky", risks=conflict_risks)
+    conflict_risks = [
+        f"Differing source reports for {key}; their applicability is unresolved. Verify before visiting."
+        for key in conflicts if key not in {"entrance_step_free", "step_count"}
+    ]
+    if entrance_scope_uncertain or set(conflicts) & {"entrance_step_free", "step_count"}:
+        conflict_risks.append(
+            "Entrance and step reports may concern different entrances. "
+            "Their relationship is unknown; verify which entrance is usable. "
+            "This is a potential risk, not a confirmed contradiction."
+        )
+    decision_conflicts = conflicts & {"wheelchair_access", "entrance_step_free", "step_count",
+                                      "barrier_present", "entrance_ramp", "elevator_present"}
+    if decision_conflicts or entrance_scope_uncertain:
+        return finish(verdict="risky", risks=[])
 
     # Preserve the existing verdict hierarchy; finish applies policy uniformly.
     if not known:
@@ -354,6 +393,9 @@ def score(
     if wc and wc.interpreted_value == "no":
         return finish(verdict="unlikely_accessible", risks=[])
     if wc and wc.interpreted_value == "yes":
+        if physical_risks or (user_needs.get("step_free_required")
+                              and values.get("entrance_step_free") != {"yes"}):
+            return finish(verdict="risky", risks=[])
         if has_barrier:
             return finish(verdict="risky", risks=[
                 "Accessibility and barrier reports do not identify a usable entrance. "

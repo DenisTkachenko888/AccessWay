@@ -74,7 +74,7 @@ class _CachedService:
         shape = "area" if "(around:" in params.get("data", "") else "single" if overpass else "geocode"
         request_hash = hashlib.blake2b(repr((url, params)).encode(), key=_LOG_HASH_KEY, digest_size=8).hexdigest()
         try:
-            async with asyncio.timeout(OVERPASS_BUDGET_SECONDS if overpass else None):
+            async with asyncio.timeout(OVERPASS_BUDGET_SECONDS):
                 return await self._request(url, params, overpass=overpass)
         except (asyncio.TimeoutError, ValueError, aiohttp.ClientError) as exc:
             stage = ("budget_timeout" if isinstance(exc, asyncio.TimeoutError) else
@@ -123,11 +123,11 @@ class _CachedService:
             return None
 
         def check_cooldown():
-            if overpass and self.cooldown_until > monotonic():
+            if self.cooldown_until > monotonic():
                 event("cooldown", 429)
                 raise aiohttp.ClientResponseError(
-                    aiohttp.RequestInfo(URL(url), "POST", {}, URL(url)),
-                    (), status=429, message="Overpass cooldown active")
+                    aiohttp.RequestInfo(URL(url), "POST" if overpass else "GET", {}, URL(url)),
+                    (), status=429, message="Upstream cooldown active")
 
         hit = cached()
         if hit is not None:
@@ -159,8 +159,6 @@ class _CachedService:
                         break
                     except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                         event("http_error", getattr(exc, "status", 0))
-                        if not overpass:
-                            raise
                         if isinstance(exc, aiohttp.ClientResponseError):
                             if exc.status == 429 or exc.status in OVERPASS_RETRY_STATUSES:
                                 self._respect_retry_after(exc.headers)
@@ -169,7 +167,7 @@ class _CachedService:
                             retryable = exc.status in OVERPASS_RETRY_STATUSES
                         else:
                             retryable = isinstance(exc, asyncio.TimeoutError)
-                        if attempt or not retryable:
+                        if not overpass or attempt or not retryable:
                             raise
                         # Back off after a failure even if the HTTP attempt was slow.
                         self.next_start = max(self.next_start, monotonic() + self.interval)
@@ -181,9 +179,23 @@ class _CachedService:
                 if not isinstance(data.get("elements"), list):
                     event("invalid_response")
                     raise ValueError("Invalid Overpass response")
+                for element in data["elements"]:
+                    if (not isinstance(element, dict) or type(element.get("id")) is not int
+                            or element["id"] <= 0 or element.get("type") not in ("node", "way", "relation")
+                            or not isinstance(element.get("center", {}), dict)
+                            or not _extract_centroid(element)
+                            or not isinstance(element.get("tags", {}), dict)
+                            or any(not isinstance(v, str) for v in element.get("tags", {}).values())):
+                        raise ValueError("Invalid Overpass element")
+                single = re.search(r"\n(node|way|relation)\((\d+)\);", query)
+                if single and any(e["type"] != single[1] or e["id"] != int(single[2])
+                                  for e in data["elements"]):
+                    raise ValueError("Unexpected Overpass identity")
                 data["collected_at"] = datetime.now(timezone.utc)
             elif not isinstance(data, list):
                 raise ValueError("Invalid Nominatim response")
+            else:
+                data = _normalize_candidates(data)
 
             self.cache[key] = (monotonic() + self.ttl, copy.deepcopy(data))
             event("cache_store")
@@ -234,9 +246,18 @@ CATEGORY_TO_OSM: Dict[str, List[Dict[str, str]]] = {
 }
 
 
+def _valid_coords(lat, lon):
+    return (type(lat) in {int, float} and -90 <= lat <= 90 and
+            type(lon) in {int, float} and -180 <= lon <= 180)
+
+
 def _build_overpass_query(lat: float, lon: float, radius: int, category: str) -> str:
     """Build an Overpass QL query for POIs around a coordinate."""
-    if category != "all" and category not in CATEGORY_TO_OSM:
+    if type(radius) is not int or not 50 <= radius <= 3000:
+        raise ValueError("Invalid search radius")
+    if not _valid_coords(lat, lon):
+        raise ValueError("Invalid coordinates")
+    if type(category) is not str or (category != "all" and category not in CATEGORY_TO_OSM):
         raise ValueError("Unsupported category")
     osm_filters = (
         [item for filters in CATEGORY_TO_OSM.values() for item in filters]
@@ -278,14 +299,14 @@ def _extract_centroid(element: Dict[str, Any]) -> Optional[Dict[str, float]]:
     if element.get("type") == "node":
         lat = element.get("lat")
         lon = element.get("lon")
-        if lat is not None and lon is not None:
+        if _valid_coords(lat, lon):
             return {"lat": lat, "lon": lon}
 
     if element.get("type") in ("way", "relation"):
         center = element.get("center", {})
         lat = center.get("lat")
         lon = center.get("lon")
-        if lat is not None and lon is not None:
+        if _valid_coords(lat, lon):
             return {"lat": lat, "lon": lon}
 
     return None
@@ -303,20 +324,39 @@ async def geocode_candidates(query: str) -> List[Dict[str, Any]]:
     query = query.strip()
     if len(query) < 2:
         raise ValueError("Enter at least two non-whitespace characters")
+    city = os.getenv("ACCESSWAY_CITY", "").strip()
     params = {
-        "q": query,
+        "q": f"{query}, {city}" if city else query,
         "format": "jsonv2",
         "limit": 8,
         "addressdetails": 1,
     }
     data = await _nominatim.request(url, params)
     candidates = []
+    for item in data:
+        if city and city.casefold() not in {
+            str(item["address"].get(k, "")).casefold() for k in ("city", "town", "village", "municipality")
+        }:
+            continue
+        candidates.append({key: value for key, value in item.items() if key != "address"})
+        candidates[-1]["display_name"] = item["display_name"] or query
+    return candidates[:8]
+
+
+def _normalize_candidates(data):
+    candidates = []
     seen = set()
     for item in data:
         try:
             lat, lon = float(item["lat"]), float(item["lon"])
-            osm_type, osm_id = item["osm_type"], int(item["osm_id"])
-            if (osm_type not in ("node", "way", "relation") or osm_id <= 0
+            identifier = item["osm_id"]
+            if type(identifier) is not int and not (
+                    isinstance(identifier, str) and re.fullmatch(r"[0-9]{1,19}", identifier)):
+                continue
+            osm_type, osm_id = item["osm_type"], int(identifier)
+            if (not isinstance(item.get("address", {}), dict)
+                    or not isinstance(item.get("display_name", ""), str)
+                    or osm_type not in ("node", "way", "relation") or not 0 < osm_id <= 2**63 - 1
                     or not math.isfinite(lat) or not math.isfinite(lon)
                     or not -90 <= lat <= 90 or not -180 <= lon <= 180):
                 continue
@@ -328,11 +368,12 @@ async def geocode_candidates(query: str) -> List[Dict[str, Any]]:
         seen.add(identity)
         candidates.append({
             "lat": lat, "lon": lon,
-            "display_name": item.get("display_name") or query,
+            "display_name": item.get("display_name") or "",
+            "address": item.get("address") or {},
             "osm_type": osm_type, "osm_id": osm_id,
         })
-        if len(candidates) == 8:
-            break
+    if data and not candidates:
+        raise ValueError("Invalid Nominatim candidates")
     return candidates
 
 
@@ -383,7 +424,7 @@ async def fetch_raw_places(
             tags.get("name:ru")
             or tags.get("name")
             or tags.get("name:en")
-            or f"Unnamed {place_category}"
+            or f"Без названия (OSM {element['type']}/{element['id']})"
         )
 
         results.append({
@@ -398,14 +439,27 @@ async def fetch_raw_places(
             "category": place_category,
         })
 
-    return results
+    # Only collapse identical records for the same explicitly identified feature.
+    unique = []
+    features = {}
+    for place in results:
+        tags = place["tags"]
+        feature = (tags.get("wikidata"), place["lat"], place["lon"], tuple(sorted(tags.items())))
+        prior = features.get(feature)
+        if (re.fullmatch(r"Q[1-9][0-9]*", tags.get("wikidata", ""))
+                and prior and prior["osm_type"] != place["osm_type"]):
+            prior.setdefault("same_feature_osm_ids", []).append(f"{place['osm_type']}/{place['id']}")
+            continue
+        features[feature] = place
+        unique.append(place)
+    return unique
 
 
 async def fetch_single_place(osm_type: str, osm_id: int) -> Optional[Dict[str, Any]]:
     """Fetch one OSM element by ID and type."""
     if osm_type not in ("node", "way", "relation"):
         raise ValueError("osm_type must be node, way, or relation")
-    if not isinstance(osm_id, int) or osm_id <= 0:
+    if type(osm_id) is not int or not 0 < osm_id <= 2**63 - 1:
         raise ValueError("osm_id must be a positive integer")
     query = f"""[out:json][timeout:15];
 {osm_type}({osm_id});

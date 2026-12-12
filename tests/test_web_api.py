@@ -460,6 +460,7 @@ async def test_429_after_transient_failure_stops_retry_and_preserves_cache(upstr
     assert len(upstream.calls) == 3 and upstream.now == now
     assert (await get("/api/v1/places/osm/node/3"))[0] == 503
     upstream.now += collector.OVERPASS_429_COOLDOWN_SECONDS
+    upstream.elements = [element(3)]
     await collector.fetch_single_place("node", 3)
     assert upstream.calls[-1]["start"] - now == 30
 
@@ -468,7 +469,8 @@ async def test_429_after_transient_failure_stops_retry_and_preserves_cache(upstr
 @pytest.mark.parametrize("failure", [http_failure(503), asyncio.TimeoutError()])
 async def test_geocoding_does_not_inherit_overpass_retry_policy(upstream, failure):
     upstream.failure = failure
-    assert (await get("/api/v1/search/locations", query="Москва"))[0] == 502
+    status, _ = await get("/api/v1/search/locations", query="Москва")
+    assert status == (504 if isinstance(failure, asyncio.TimeoutError) else 502)
     assert len(upstream.calls) == 1
 
 
@@ -678,3 +680,71 @@ def test_grouped_queries_match_only_original_category_values(category):
                 assert not re.search(value, v + ";other")
     assert actual == expected
     assert "out meta center;" in query
+
+
+@pytest.mark.parametrize("lat,lon,radius", [
+    ("0", 0, 100), (0, "0)", 100), (0, 0, "100"), (True, 0, 100),
+    (0, 0, 49), (0, 0, 3001), (float("nan"), 0, 100), (0, 181, 100),
+])
+def test_direct_query_bounds(lat, lon, radius):
+    with pytest.raises(ValueError):
+        collector._build_overpass_query(lat, lon, radius, "cafe")
+
+
+@pytest.mark.asyncio
+async def test_city_uses_confirmed_locality(upstream, monkeypatch):
+    monkeypatch.setenv("ACCESSWAY_CITY", "Казань")
+    upstream.locations = [location(1, address={"city": "Казань"}),
+                          location(2, address={"city": "Омск"}), location(3)]
+    status, result = await get("/api/v1/search/locations", query="Музей")
+    assert status == 200 and [item["osm_id"] for item in result] == [1]
+    assert upstream.calls[0]["params"]["q"] == "Музей, Казань"
+
+
+@pytest.mark.asyncio
+async def test_bad_single_response_is_not_attached_to_place_or_cached(upstream):
+    upstream.elements = [element(2)]
+    assert (await get("/api/v1/places/osm/node/1"))[0] == 502
+    assert not collector._overpass.cache
+
+
+@pytest.mark.asyncio
+async def test_nominatim_429_shared_cooldown(upstream):
+    upstream.outcomes = [http_failure(429, {"Retry-After": "75"})]
+    for query in ("Первый", "Второй"):
+        assert (await get("/api/v1/search/locations", query=query))[0] == 503
+    assert len(upstream.calls) == 1
+    upstream.now += 75
+    assert (await get("/api/v1/search/locations", query="Второй"))[0] == 200
+
+
+@pytest.mark.asyncio
+async def test_cross_type_duplicate_requires_identity_and_agreeing_tags(upstream):
+    tags = {"amenity": "cafe", "name": "Кафе", "wikidata": "Q123"}
+    upstream.elements = [element(1, tags=tags), element(2, "way", tags),
+                         element(3, "way", {**tags, "wheelchair": "no"}),
+                         element(4, "way", {"amenity": "cafe", "name": "Кафе"}),
+                         element(5)]
+    status, body = await get("/api/v1/search/area", lat=55, lon=37)
+    assert status == 200 and body["total"] == 4
+    reports = {p["osm_id"]: p for p in body["results"]}
+    assert reports[1]["same_feature_osm_ids"] == ["way/2"]
+    assert "Без названия" in reports[5]["name"]
+    assert reports[3]["scoring"]["decision_advice"] == "choose_alternative"
+
+
+@pytest.mark.asyncio
+async def test_malformed_geocoding_is_not_cached_as_empty(upstream):
+    upstream.locations = [{"unexpected": "shape"}]
+    assert (await get("/api/v1/search/locations", query="Музей"))[0] == 502
+    assert not collector._nominatim.cache
+    upstream.locations = [location()]
+    assert (await get("/api/v1/search/locations", query="Музей"))[0] == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_id", [True, 1.5, "1.5", 2**63])
+async def test_bad_provider_identity_never_selects_another_osm_object(upstream, bad_id):
+    upstream.locations = [location(bad_id)]
+    status, _ = await get("/api/v1/search/address", query="Тест")
+    assert status == 502 and len(upstream.calls) == 1

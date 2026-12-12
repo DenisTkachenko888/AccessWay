@@ -1,17 +1,10 @@
-# Используем официальный легковесный образ Python
-FROM python:3.11-slim
-
-# Задаем рабочую директорию внутри контейнера
+FROM python:3.12-slim
 WORKDIR /code
-
-# Копируем файл зависимостей
-COPY requirements.txt /code/
-
-# Устанавливаем зависимости без сохранения кэша (для уменьшения размера образа)
+RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Копируем директорию приложения
-COPY ./app /code/app
-
-# Команда для запуска сервера FastAPI
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+COPY app ./app
+COPY migrations ./migrations
+COPY alembic.ini ingest.py seed.py ./
+RUN python -c "import app.database, ingest"
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

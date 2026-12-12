@@ -35,7 +35,7 @@ from app.engine import build_provenance, extract_evidence, score
 from app.models import AddressSearchResponse, GeocodedLocation, PlaceReport
 
 API_VERSION = "0.3.0"
-CITY = os.getenv("ACCESSWAY_CITY", "Moscow")
+CITY = os.getenv("ACCESSWAY_CITY", "")
 DEBUG = os.getenv("ACCESSWAY_DEBUG", "false").lower() == "true"
 
 logging.basicConfig(level=logging.DEBUG if DEBUG else logging.INFO)
@@ -53,6 +53,14 @@ def _overpass_error(exc: Exception) -> HTTPException:
     if isinstance(exc, aiohttp.ClientResponseError) and exc.status == 429:
         return HTTPException(503, "Сервис данных карты перегружен. Подождите немного перед новым запросом.")
     return HTTPException(502, "Не удалось загрузить данные OpenStreetMap. Попробуйте ещё раз позже.")
+
+
+def _geocoding_error(exc):
+    if isinstance(exc, asyncio.TimeoutError):
+        return HTTPException(504, "Поиск адреса не успел завершиться. Попробуйте позже.")
+    if isinstance(exc, aiohttp.ClientResponseError) and exc.status == 429:
+        return HTTPException(503, "Сервис поиска адресов перегружен. Повторите запрос позже.")
+    return HTTPException(502, "Поиск адреса временно недоступен. Используйте геолокацию или попробуйте позже.")
 
 
 def _within_request_budget(endpoint):
@@ -120,7 +128,7 @@ def _build_report(raw: dict) -> PlaceReport:
     evidence = extract_evidence(
         tags=raw["tags"],
         osm_last_edit=raw.get("timestamp"),
-        source_id=str(raw["id"]),
+        source_id=f"{raw.get('osm_type', 'node')}/{raw['id']}",
         collected_at=raw.get("collected_at"),
     )
     scoring = score(evidence, category=raw.get("category", "unknown"))
@@ -135,6 +143,7 @@ def _build_report(raw: dict) -> PlaceReport:
         lon=raw["lon"],
         osm_id=raw["id"],
         osm_type=raw.get("osm_type", "node"),
+        same_feature_osm_ids=raw.get("same_feature_osm_ids", []),
         evidence=evidence,
         scoring=scoring,
         provenance=provenance,
@@ -153,6 +162,7 @@ def _distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
         math.sin(d_phi / 2) ** 2
         + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
     )
+    a = min(1.0, max(0.0, a))
     return 2 * earth_radius_m * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
@@ -214,7 +224,7 @@ async def search_locations(
         raise HTTPException(status_code=503, detail=GEOCODING_DISABLED_MESSAGE) from exc
     except Exception as exc:
         logger.warning("Nominatim candidate search failed error=%s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail="Поиск адреса временно недоступен. Используйте геолокацию или попробуйте позже.") from exc
+        raise _geocoding_error(exc) from exc
 
 
 @app.get("/api/v1/search/area", response_model=AreaSearchResponse, tags=["search"])
@@ -278,10 +288,7 @@ async def search_by_address(
         ) from exc
     except Exception as exc:
         logger.warning("Nominatim geocoding failed error=%s", type(exc).__name__)
-        raise HTTPException(
-            status_code=502,
-            detail="Поиск адреса временно недоступен. Попробуйте позже или используйте геолокацию.",
-        ) from exc
+        raise _geocoding_error(exc) from exc
 
     if location is None:
         raise HTTPException(status_code=404, detail="Адрес или место не найдено.")
@@ -306,7 +313,7 @@ async def search_by_address(
 async def get_place_by_osm_id(osm_type: str, osm_id: int):
     if osm_type not in ("node", "way", "relation"):
         raise HTTPException(status_code=400, detail="Тип объекта должен быть node, way или relation.")
-    if osm_id <= 0:
+    if not 0 < osm_id <= 2**63 - 1:
         raise HTTPException(status_code=400, detail="Идентификатор объекта должен быть положительным числом.")
 
     try:
@@ -326,7 +333,7 @@ async def get_place_by_osm_id(osm_type: str, osm_id: int):
 async def get_place_evidence(osm_type: str, osm_id: int):
     if osm_type not in ("node", "way", "relation"):
         raise HTTPException(status_code=400, detail="Тип объекта должен быть node, way или relation.")
-    if osm_id <= 0:
+    if not 0 < osm_id <= 2**63 - 1:
         raise HTTPException(status_code=400, detail="Идентификатор объекта должен быть положительным числом.")
 
     try:
@@ -341,7 +348,8 @@ async def get_place_evidence(osm_type: str, osm_id: int):
     evidence = extract_evidence(
         tags=raw["tags"],
         osm_last_edit=raw.get("timestamp"),
-        source_id=str(raw["id"]),
+        source_id=f"{raw.get('osm_type', 'node')}/{raw['id']}",
+        collected_at=raw.get("collected_at"),
     )
 
     return {

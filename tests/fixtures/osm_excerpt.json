@@ -1,0 +1,148 @@
+{
+  "source": "central-fed-district-latest.osm.pbf",
+  "replication_timestamp": "2026-07-21T20:21:50Z",
+  "attribution": "OpenStreetMap contributors",
+  "license": "ODbL 1.0",
+  "objects": [
+    {
+      "osm_type": "node",
+      "osm_id": 10980824,
+      "version": 9,
+      "tags": {
+        "kerb": "lowered"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 26999673,
+      "version": 47,
+      "tags": {
+        "railway": "station",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 26999985,
+      "version": 25,
+      "tags": {
+        "railway": "station",
+        "wheelchair": "no"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 36163109,
+      "version": 5,
+      "tags": {
+        "barrier": "gate"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 43053550,
+      "version": 9,
+      "tags": {
+        "barrier": "lift_gate"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 94641274,
+      "version": 10,
+      "tags": {
+        "tourism": "museum",
+        "wheelchair": "no"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 229807247,
+      "version": 26,
+      "tags": {
+        "amenity": "bank",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 244020439,
+      "version": 12,
+      "tags": {
+        "barrier": "bollard"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 253509402,
+      "version": 42,
+      "tags": {
+        "amenity": "bank",
+        "wheelchair": "no"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 256598187,
+      "version": 48,
+      "tags": {
+        "amenity": "post_office",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 266862392,
+      "version": 58,
+      "tags": {
+        "shop": "supermarket",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 267719490,
+      "version": 43,
+      "tags": {
+        "amenity": "post_office",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 273356351,
+      "version": 12,
+      "tags": {
+        "tourism": "museum",
+        "wheelchair": "limited"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 297517845,
+      "version": 62,
+      "tags": {
+        "shop": "supermarket",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 370482160,
+      "version": 27,
+      "tags": {
+        "amenity": "pharmacy",
+        "wheelchair": "yes"
+      }
+    },
+    {
+      "osm_type": "node",
+      "osm_id": 411299606,
+      "version": 52,
+      "tags": {
+        "amenity": "restaurant",
+        "wheelchair": "limited"
+      }
+    }
+  ]
+}

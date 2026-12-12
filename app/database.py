@@ -1,5 +1,6 @@
 import os
 
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -10,10 +11,7 @@ DEFAULT_DATABASE_URL = (
 # Docker Compose may provide a plain postgresql:// URL. SQLAlchemy's async
 # engine requires the asyncpg driver, so normalize it here once.
 DATABASE_URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
-if DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
-
-engine = create_async_engine(DATABASE_URL, echo=False)
+engine = create_async_engine(make_url(DATABASE_URL).set(drivername="postgresql+asyncpg"), echo=False)
 
 async_session = sessionmaker(
     engine,

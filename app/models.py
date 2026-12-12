@@ -48,6 +48,10 @@ class Evidence(BaseModel):
         default=None,
         description="Literal value from the source before interpretation",
     )
+    source_tag: Optional[str] = None
+    normalized_value: int | float | str | None = None
+    unit: Optional[str] = None
+    scope: str = "unspecified"
     interpreted_value: str = Field(
         pattern="^(yes|no|limited|unknown)$",
         description="Normalized interpretation of raw_value",
@@ -126,6 +130,8 @@ class ScoringOutput(BaseModel):
     unknowns: List[str] = Field(
         description="Checked fact_keys with missing, uninterpreted or conflicting data"
     )
+    data_completeness: float = Field(default=0, ge=0, le=1,
+        description="Fraction of relevant access dimensions documented for this category")
     evidence_count: int = Field(
         description="Distinct present source claims; not a count of independent confirmations"
     )
@@ -144,6 +150,7 @@ class PlaceReport(BaseModel):
     lon: float
     osm_id: int
     osm_type: str = Field(default="node", description="OSM element type: node, way, or relation")
+    same_feature_osm_ids: List[str] = Field(default_factory=list)
     evidence: List[Evidence]
     scoring: ScoringOutput
     provenance: DataProvenance

@@ -63,3 +63,9 @@ test('barriers remain warnings in Russian',()=>{
   assert.match(vm.runInContext(`translateRisk('Sources report steps or a barrier; suitability must be checked.')`,context),/ступенях или препятствии/);
   assert.match(vm.runInContext(`translateRisk('Differing source reports for wheelchair_access; their applicability is unresolved. Verify before visiting.')`,context),/Доступ на коляске/);
 });
+
+test('typed source labels and physical risks are preserved in Russian',()=>{
+  const {context}=setup();
+  assert.equal(vm.runInContext("evidenceLabel({source_tag:'entrance',fact_key:'entrance_step_free'})",context),'Тип входа');
+  assert.equal(vm.runInContext("translateRisk('Уточните ширину свободного проёма.')",context),'Уточните ширину свободного проёма.');
+});

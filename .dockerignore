@@ -1,0 +1,10 @@
+**
+!requirements.txt
+!app/
+!app/**
+!migrations/
+!migrations/**
+!alembic.ini
+!ingest.py
+!seed.py
+**/__pycache__/

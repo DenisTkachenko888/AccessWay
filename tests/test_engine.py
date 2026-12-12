@@ -43,9 +43,9 @@ def test_step_count_is_preserved_regardless_of_entrance(entrance, count):
     facts = {e.fact_key: e for e in reversed(evidence)}
     has_steps = int(count) > 0
     assert facts["step_count"].interpreted_value == ("yes" if has_steps else "no")
-    assert facts["entrance_step_free"].interpreted_value == ("no" if has_steps else "yes")
+    assert facts["entrance_step_free"].interpreted_value == "unknown"
     assert facts["step_count"].raw_value == count
-    assert facts["entrance_step_free"].source_detail == f"OSM tag step_count={count}"
+    assert [e.source_tag for e in evidence].count("step_count") == 1
     result = score(evidence)
     assert result.verdict == ("risky" if has_steps else "likely_accessible")
     assert any(r.fact_key == "step_count" for r in result.reasons)
@@ -143,7 +143,7 @@ def test_confidence_is_independent_of_age_for_all_wheelchair_values(value, verdi
     result = score([make_evidence("wheelchair_access", value, freshness_days=age)])
     assert result.verdict == verdict
     assert result.confidence == confidence
-    assert result.decision_advice == "verify_first"
+    assert result.decision_advice == ("choose_alternative" if value == "no" else "verify_first")
 
 
 @pytest.mark.parametrize("quality", ["low", "none"])
@@ -169,7 +169,7 @@ def test_conflicts_are_explicit_and_permutation_invariant(key):
     items = [make_evidence(key, "yes"), make_evidence(key, "no"),
              make_evidence("wheelchair_access", "limited")]
     expected = score(items)
-    assert expected.verdict == "risky"
+    assert expected.verdict == ("partially_accessible" if key == "accessible_toilet" else "risky")
     assert expected.confidence == "low"
     assert expected.decision_advice == "verify_first"
     assert key in expected.unknowns
@@ -301,7 +301,7 @@ def test_advice_invariants_across_wheelchair_steps_age_and_user_need():
         result = score(items, user_needs={"step_free_required": required})
         assert result.confidence != "high"
         assert result.decision_advice != "good_option"
-        assert result.decision_advice != "choose_alternative"
+        assert (result.decision_advice == "choose_alternative") == (wheelchair == "no")
         if result.confidence == "none":
             assert result.decision_advice == "do_not_rely"
         if required and step != "yes":
@@ -323,11 +323,10 @@ def test_source_label_and_claimed_confidence_are_not_verification(source, claime
 
 
 def test_unscoped_entrances_preserve_claims_without_asserting_contradiction():
-    items = extract_evidence({"wheelchair": "yes", "entrance": "level", "step_count": "3"})
-    entrance_items = [e for e in items if e.fact_key == "entrance_step_free"]
-    assert {(e.source_detail, e.interpreted_value) for e in entrance_items} == {
-        ("OSM tag entrance=level", "yes"), ("OSM tag step_count=3", "no")
-    }
+    items = [
+        make_evidence("entrance_step_free", "yes").model_copy(update={"source_id": "node/1"}),
+        make_evidence("step_count", "yes").model_copy(update={"source_id": "node/2"}),
+    ]
     result = score(items, user_needs={"step_free_required": True})
     assert result.verdict == "risky"
     assert result.confidence == "low"
@@ -399,22 +398,18 @@ class TestExtractEvidence:
         wc = next(e for e in evidence if e.fact_key == "wheelchair_access")
         assert wc.interpreted_value == "limited"
 
-    def test_entrance_level_maps_to_step_free_yes(self):
-        """OSM entrance=level means step-free — must not be misinterpreted."""
-        evidence = extract_evidence({"entrance": "level"})
-        sf = next(e for e in evidence if e.fact_key == "entrance_step_free")
-        assert sf.present is True
-        assert sf.interpreted_value == "yes"
+    def test_entrance_level_has_no_documented_step_free_meaning(self):
+        item = next(e for e in extract_evidence({"entrance": "level"})
+                    if e.fact_key == "entrance_step_free")
+        assert item.present and item.raw_value == "level"
+        assert item.interpreted_value == "unknown"
 
-    def test_step_count_zero_maps_to_step_free(self):
-        evidence = extract_evidence({"step_count": "0"})
-        sf = next(e for e in evidence if e.fact_key == "entrance_step_free")
-        assert sf.interpreted_value == "yes"
-
-    def test_step_count_nonzero_maps_to_step_not_free(self):
-        evidence = extract_evidence({"step_count": "3"})
-        sf = next(e for e in evidence if e.fact_key == "entrance_step_free")
-        assert sf.interpreted_value == "no"
+    @pytest.mark.parametrize("count", ["0", "3"])
+    def test_step_count_is_one_claim_about_the_mapped_element(self, count):
+        present = [e for e in extract_evidence({"step_count": count}) if e.present]
+        assert len(present) == 1
+        assert present[0].fact_key == "step_count"
+        assert present[0].normalized_value == int(count)
 
     def test_ramp_wheelchair_yes_preferred_over_ramp(self):
         """ramp:wheelchair=yes should win over ramp=yes."""
@@ -494,7 +489,7 @@ class TestScore:
         result = score(evidence)
         assert result.verdict == "unlikely_accessible"
         assert result.confidence == "low"
-        assert result.decision_advice == "verify_first"
+        assert result.decision_advice == "choose_alternative"
 
     def test_wheelchair_limited_returns_partially_accessible(self):
         evidence = [make_evidence("wheelchair_access", "limited")]
@@ -595,7 +590,7 @@ class TestAdversarial:
         """entrance=level + wheelchair=yes should NOT trigger risky."""
         evidence = extract_evidence({
             "wheelchair": "yes",
-            "entrance": "level",  # step-free, consistent with wheelchair=yes
+            "entrance": "level",  # undocumented value provides no step count
         })
         result = score(evidence)
         assert result.verdict == "likely_accessible"
